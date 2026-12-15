@@ -1,12 +1,12 @@
 //! Zero-Knowledge Encrypted Password & Secrets Vault:
 //! - AES-256-GCM authenticated encryption + 600,000-round PBKDF2-HMAC-SHA256
-//! - 128-bit 1Password-style Secret Key (`NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`)
-//! - Optional macOS Touch ID / Keychain biometric unlock & Dashlane-style Passwordless Device-Key login
+//! - 128-bit Secret Key (`NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`)
+//! - Optional macOS Touch ID / Keychain biometric unlock & Passwordless Device-Key login
 //! - Multiple named vaults + Travel Mode (hides non-travel-safe vaults across borders)
 //! - Logins, Passkeys (Ed25519), Payment Cards, Identities/Addresses, Secure Notes + Encrypted File Attachments,
 //!   SSH Keys (Ed25519 + macOS ssh-agent), and Developer CLI Secrets (`nc://Vault/Item/field`)
 //! - Built-in RFC 6238 TOTP 2FA authenticator, CSPRNG Password & Passphrase Generator, Password History
-//! - Watchtower Health Audit, Zero-Knowledge HIBP k-Anonymity Breach Check, Dark Web Email Monitor (up to 5 emails)
+//! - Password Health Audit, Zero-Knowledge HIBP k-Anonymity Breach Check, Dark Web Email Monitor (up to 5 emails)
 //! - Phishing / Lookalike URL Guard, Expiring Zero-Knowledge Share Links (self-contained WebCrypto HTML),
 //!   Encrypted Sync Folder & CSV / Backup Import-Export, Printable Emergency Kit
 //! - Business Governance: Admin Policies, Real macOS Device Health Trust Gate, Credential Risk Detection & Audit Log
@@ -311,7 +311,7 @@ pub fn random_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Generates a 1Password-style 128-bit Secret Key: `NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`.
+/// Generates a 128-bit Secret Key: `NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX`.
 pub fn generate_secret_key() -> String {
     const ALPH: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // unambiguous Base32
     let raw = rand_bytes(27);
@@ -738,7 +738,7 @@ pub fn check_password_breach_hibp(password: &str) -> Result<u64, String> {
     Ok(0)
 }
 
-// ------------------------------------------------------------ Phishing & Lookalike URL Guard (Dashlane-style)
+// ------------------------------------------------------------ Phishing & Lookalike URL Guard
 
 fn levenshtein(a: &str, b: &str) -> usize {
     let av: Vec<char> = a.chars().collect();
@@ -824,7 +824,7 @@ pub fn analyze_phishing_url(url: &str, known_vault_hosts: &[String]) -> Vec<Stri
     warnings
 }
 
-// ------------------------------------------------------------ Watchtower Health & Credential Risk Score
+// ------------------------------------------------------------ Password Health & Credential Risk Score
 
 #[derive(Clone, Debug, Default)]
 pub struct HealthSummary {

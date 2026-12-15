@@ -1,9 +1,9 @@
 //! Power-user ArtCraft screens for NeatCraft:
-//! - Window Manager & Switcher (Rectangle / AltTab)
-//! - Capture Studio + Pinned Floating Screenshots (Shottr)
-//! - Network Guard & Outgoing Connection Inspector (LuLu)
-//! - Dev & Packages Manager (Pearcleaner / Homebrew / App Slimming)
-//! - Quick Tasks & Checklists (Todoist)
+//! - Window Manager & Switcher
+//! - Capture Studio + Pinned Floating Screenshots
+//! - Network Guard & Outgoing Connection Inspector
+//! - Dev & Packages Manager (Homebrew / App Slimming)
+//! - Quick Tasks & Checklists
 
 use crate::app::{App, Page};
 use crate::capture_studio::{self, Annotation, BackdropPreset, CaptureMode, PinnedShot, ToolKind};

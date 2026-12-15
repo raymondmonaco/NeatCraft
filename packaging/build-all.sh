@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages already-built (or newly built) macOS, Windows x64, and Linux x86_64 installers into app/dist/.
+# Packages already-built (or newly built) macOS, Windows x64, and Linux x86_64 installers into dist/.
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="0.1.0"
 

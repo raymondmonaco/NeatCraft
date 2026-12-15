@@ -306,7 +306,7 @@ pub enum BasemapStyle {
     Dark,
     Satellite,
     Terrain,
-    YallMode,
+    StormMode,
 }
 
 impl BasemapStyle {
@@ -315,7 +315,7 @@ impl BasemapStyle {
         BasemapStyle::Light,
         BasemapStyle::Satellite,
         BasemapStyle::Terrain,
-        BasemapStyle::YallMode,
+        BasemapStyle::StormMode,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -323,12 +323,12 @@ impl BasemapStyle {
             BasemapStyle::Dark => "Dark Radar",
             BasemapStyle::Satellite => "Satellite",
             BasemapStyle::Terrain => "Terrain (USGS)",
-            BasemapStyle::YallMode => "Y'all Mode",
+            BasemapStyle::StormMode => "Storm Mode",
         }
     }
 }
 
-/// Ground resolution in meters per screen pixel at `(lat, zoom)` for an accurate Google Maps-style scale bar.
+/// Ground resolution in meters per screen pixel at `(lat, zoom)` for an accurate Interactive scale bar.
 pub fn meters_per_pixel(lat: f64, zoom: u8) -> f64 {
     156_543.03392 * lat.clamp(-85.0, 85.0).to_radians().cos() / ((1u64 << zoom) as f64)
 }
@@ -451,7 +451,7 @@ pub fn basemap_tile_url(style: BasemapStyle, z: u8, x: i64, y: i64) -> String {
         BasemapStyle::Terrain => format!(
             "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{wx}"
         ),
-        BasemapStyle::Dark | BasemapStyle::YallMode => format!(
+        BasemapStyle::Dark | BasemapStyle::StormMode => format!(
             "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{wx}"
         ),
     }
@@ -469,7 +469,7 @@ pub fn basemap_labels_url(style: BasemapStyle, z: u8, x: i64, y: i64) -> Option<
             "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{wx}"
         )),
         BasemapStyle::Terrain => None, // USGS Topo already includes crisp native labels & contour lines
-        BasemapStyle::Dark | BasemapStyle::YallMode => Some(format!(
+        BasemapStyle::Dark | BasemapStyle::StormMode => Some(format!(
             "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{wx}"
         )),
     }

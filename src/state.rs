@@ -343,7 +343,8 @@ pub struct Settings {
     pub weather_lon: f64,
     pub weather_use_f: bool,
     pub saved_locations: Vec<SavedLocation>,
-    pub weather_yall_mode: bool,
+    #[serde(alias = "weather_yall_mode")] // name used before the rename, still found in saved settings
+    pub weather_storm_mode: bool,
     pub cross_sync_folder: String,
     pub cross_sync_auto: bool,
     pub clock_24h: bool,
@@ -411,7 +412,7 @@ impl Default for Settings {
             weather_lon: 0.0,
             weather_use_f: false,
             saved_locations: vec![],
-            weather_yall_mode: false,
+            weather_storm_mode: false,
             cross_sync_folder: String::new(),
             cross_sync_auto: true,
             clock_24h: false,

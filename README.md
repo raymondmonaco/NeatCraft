@@ -15,7 +15,7 @@
 | --- | --- |
 | ![Smart Care Dashboard](shots/now.png) | ![Weather Studio Dashboard](shots/weather_home.png) |
 
-| Google Maps-Style Radar & Multi-Layer Controls | Floating Map Type & Official Layers Drawer |
+| Interactive Radar & Multi-Layer Controls | Floating Map Type & Official Layers Drawer |
 | --- | --- |
 | ![Radar Controls](shots/weather_radar_gmaps.png) | ![Layers Drawer](shots/weather_layers_open.png) |
 
@@ -43,9 +43,9 @@
 ### 3. Official Weather Studio
 Powered directly by **official government and national meteorological agencies** (no commercial weather aggregators):
 - **Primary Forecasts**: **NOAA / National Weather Service** (`api.weather.gov` — human-written briefings, hourly & 7-day forecasts, ASOS observations, and verbatim Area Forecast Discussions) for the US, and **MET Norway** (`api.met.no`) for official global coverage worldwide.
-- **Google Maps-Style Interactive Radar & Satellite**:
+- **Interactive Radar & Satellite**:
   - Click-and-drag panning with grab cursors, scroll-wheel / pinch zooming anchored to your cursor, double-click zoom, arrow-key navigation, floating bottom-right Recenter & `+ / −` zoom stack, live scale bar (`km` / `mi`), and cursor coordinates.
-  - Floating **Layers** drawer to switch basemaps (**Dark Radar**, **Default Light**, **Satellite**, **USGS Terrain**, **Y'all Mode**) and **stack or remove** multiple official layers with an opacity slider:
+  - Floating **Layers** drawer to switch basemaps (**Dark Radar**, **Default Light**, **Satellite**, **USGS Terrain**, **Storm Mode**) and **stack or remove** multiple official layers with an opacity slider:
     - **NOAA NEXRAD 50-Minute Animated Loop** (11-frame Level-III mosaic)
     - **NOAA NCEP openGeo Live Base Reflectivity & Storm Echo Tops** (`opengeo.ncep.noaa.gov`)
     - **NOAA GOES-East IR/Visible & GOES-West IR Satellite**
@@ -63,7 +63,7 @@ Powered directly by **official government and national meteorological agencies**
 - **Cryptography**: Local AES-256-GCM authenticated encryption with 600,000-round PBKDF2-HMAC-SHA256 key derivation and an optional 128-bit **Secret Key**.
 - **Platform Unlock**: macOS Keychain / Touch ID, Windows DPAPI, and Linux Secret Service (`secret-tool`), plus Passwordless Device-Key login.
 - **Credentials & Developer Tools**: Multiple named vaults, **Travel Mode**, Logins with live RFC 6238 **TOTP 2FA**, Autofill, **Ed25519 Passkeys & SSH Keys**, Payment Cards, Identities, Encrypted Notes & File Attachments, and CLI secret retrieval (`--secret nc://Vault/Item/field`).
-- **Security Intelligence**: Watchtower password health audit, HIBP k-anonymity breach checks, Dark Web email monitoring, Phishing URL Guard, expiring WebCrypto share links, CSV import/export, Emergency Kit, and Business Governance (policies, device health trust gate, audit log).
+- **Security Intelligence**: Password health audit, HIBP k-anonymity breach checks, Dark Web email monitoring, Phishing URL Guard, expiring WebCrypto share links, CSV import/export, Emergency Kit, and Business Governance (policies, device health trust gate, audit log).
 
 ### 5. Desktop Power Tools & Live Telemetry
 - **Menu Bar / System Tray Hub** — Live mini-graphs for CPU, Memory, Disk, Network, and Temperature with interactive floating dropdown popovers (including manual RAM freeing and Battery health).
@@ -146,17 +146,17 @@ neatcraft --page weather:radar --screenshot shots/check.png
 
 ```text
 .
+├── .github/workflows/         # GitHub Actions multi-OS installer build
 ├── Cargo.toml                 # Rust crate manifest & platform dependencies
 ├── PACKAGING.md               # macOS, Windows, and Linux installer build guide
 ├── MECHANICS.md               # Documented thresholds, heuristics & formulas
 ├── mechanics.json             # Machine-readable mechanics specification
 ├── assets/                    # App icons (.icns, .ico, .png)
-├── packaging/                 # Platform installer scripts & CI release workflow
+├── packaging/                 # Platform installer scripts
 │   ├── build-all.sh           # Unified macOS + Windows + Linux packager
 │   ├── macos/                 # .app bundle, .dmg, and .pkg builder
 │   ├── windows/               # NSIS installer script & PowerShell builder
-│   ├── linux/                 # .desktop entry & Debian/tarball scripts
-│   └── release-workflow.yml   # GitHub Actions multi-OS release pipeline
+│   └── linux/                 # .desktop entry & Debian/tarball scripts
 ├── shots/                     # Verified UI screenshots across modules
 └── src/
     ├── main.rs                # CLI argument parsing, window setup & entry point
@@ -167,9 +167,9 @@ neatcraft --page weather:radar --screenshot shots/check.png
     ├── tools.rs               # Tool registry & module metadata
     ├── weather.rs             # Official NOAA/NWS & MET Norway forecast engine
     ├── weather_pro.rs         # Official radar/WMS tiles, SPC, NHC, AWC, SWPC & models
-    ├── ui_weather.rs          # Weather Studio UI & Google Maps-style radar controls
+    ├── ui_weather.rs          # Weather Studio UI & Interactive radar controls
     ├── vault.rs               # Zero-knowledge AES-256-GCM Password Vault core
-    ├── ui_vault.rs            # Password Vault, Watchtower & Governance UI
+    ├── ui_vault.rs            # Password Vault, Health & Governance UI
     ├── monitor.rs             # Cross-platform CPU, RAM, disk, battery & net telemetry
     ├── sensors.rs             # Hardware thermal & sensor readers
     ├── tray.rs                # Persistent menu bar / tray live graph renderers
@@ -198,3 +198,9 @@ neatcraft --page weather:radar --screenshot shots/check.png
 1. Run `cargo test` to verify all unit tests pass (crypto round-trips, cross-OS sync merge, Mercator/WMS projection & cursor zoom math, atmospheric sounding indices, official agency parsers, and scanner heuristics).
 2. Run `cargo build --release` to ensure a clean release compilation.
 3. Use `neatcraft --screenshot shots/check.png` (or with `--page <view>`) to visually verify UI changes before opening a pull request.
+
+---
+
+## License
+
+NeatCraft is released under the [MIT License](LICENSE).

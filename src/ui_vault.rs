@@ -1,7 +1,7 @@
 //! ArtCraft-styled Password Vault & Security Suite UI:
 //! Setup / Unlock (Master Password + Secret Key, Touch ID, Passwordless), Multiple Named Vaults +
 //! Travel Mode, Logins / Passkeys / Cards / Identities / Secure Notes + Attachments / SSH Keys /
-//! Dev CLI Secrets, Built-in TOTP 2FA, Password & Passphrase Generator, Watchtower Health & HIBP
+//! Dev CLI Secrets, Built-in TOTP 2FA, Password & Passphrase Generator, Password Health & HIBP
 //! Breach Monitor (5 Dark Web emails) + Phishing URL Guard, Expiring Share Links, Encrypted Sync /
 //! Import-Export, and Business Governance (Policies, Real macOS Device Health Gate, Risk Detection, Audit Log).
 
@@ -21,7 +21,7 @@ use std::time::Instant;
 pub enum VaultTab {
     Items,
     Generator,
-    Watchtower,
+    Health,
     DevSsh,
     SyncShare,
     Governance,
@@ -31,7 +31,7 @@ impl VaultTab {
     pub const ALL: [VaultTab; 6] = [
         VaultTab::Items,
         VaultTab::Generator,
-        VaultTab::Watchtower,
+        VaultTab::Health,
         VaultTab::DevSsh,
         VaultTab::SyncShare,
         VaultTab::Governance,
@@ -40,7 +40,7 @@ impl VaultTab {
         match self {
             VaultTab::Items => "Vaults & Items",
             VaultTab::Generator => "Generator",
-            VaultTab::Watchtower => "Health & Breaches",
+            VaultTab::Health => "Health & Breaches",
             VaultTab::DevSsh => "SSH & Dev Secrets",
             VaultTab::SyncShare => "Sync & Import",
             VaultTab::Governance => "Business & Trust",
@@ -109,7 +109,7 @@ pub struct VaultUiState {
     pub gen_num: bool,
     pub gen_output: String,
 
-    // Watchtower / Phishing / Share / Governance
+    // Password Health / Phishing / Share / Governance
     pub new_monitor_email: String,
     pub phishing_check_url: String,
     pub phishing_result: Vec<String>,
@@ -332,7 +332,7 @@ impl App {
         match self.vault_ui.tab {
             VaultTab::Items => self.vault_tab_items(ui, ctx),
             VaultTab::Generator => self.vault_tab_generator(ui, ctx),
-            VaultTab::Watchtower => self.vault_tab_watchtower(ui),
+            VaultTab::Health => self.vault_tab_health(ui),
             VaultTab::DevSsh => self.vault_tab_dev_ssh(ui, ctx),
             VaultTab::SyncShare => self.vault_tab_sync_share(ui),
             VaultTab::Governance => self.vault_tab_governance(ui),
@@ -347,11 +347,11 @@ impl App {
         ui.add_space(12.0);
         let w = ui.available_width();
         ui.horizontal_top(|ui| {
-            // Option 1: Master Password + 1Password-style 128-bit Secret Key
+            // Option 1: Master Password + 128-bit Secret Key
             vpanel(ui, |ui| {
                 ui.set_width((w * 0.56 - 28.0).max(360.0));
                 section_title(ui, "Create Zero-Knowledge Vault (Master Password + Secret Key)");
-                ui.label(RichText::new("Like 1Password, your vault requires BOTH your Master Password and a 128-bit Secret Key — so a stolen password alone can never decrypt your data.").size(12.0).color(text_dim()));
+                ui.label(RichText::new("Your vault requires BOTH your Master Password and a 128-bit Secret Key — so a stolen password alone can never decrypt your data.").size(12.0).color(text_dim()));
                 ui.add_space(8.0);
                 ui.label(RichText::new("Master Password").size(12.0).strong());
                 ui.add(egui::TextEdit::singleline(&mut self.vault_ui.setup_master).password(true).hint_text("At least 10 characters…").desired_width(340.0));
@@ -414,11 +414,11 @@ impl App {
             });
 
             ui.add_space(12.0);
-            // Option 2: Dashlane-style Passwordless Login
+            // Option 2: Passwordless Login
             vpanel(ui, |ui| {
                 ui.set_width((w * 0.44 - 38.0).max(260.0));
                 section_title(ui, "Passwordless Login (Touch ID / Device Key)");
-                ui.label(RichText::new("Like Dashlane's Passwordless Login, create a vault protected by a random 256-bit key stored in your Mac's Keychain and unlocked with Touch ID — no master password to type.").size(12.0).color(text_dim()));
+                ui.label(RichText::new("Create a vault protected by a random 256-bit key stored in your Mac's Keychain and unlocked with Touch ID — no master password to type.").size(12.0).color(text_dim()));
                 ui.add_space(10.0);
                 if action_button(ui, "Create Passwordless Vault", false).clicked() {
                     let mut data = VaultData::default();
@@ -1066,7 +1066,7 @@ impl App {
                         }
                     }
 
-                    // Expiring Zero-Knowledge Share Link (1Password Psst!-style)
+                    // Expiring Zero-Knowledge Share Link
                     ui.add_space(10.0);
                     ui.separator();
                     section_title(ui, "Expiring Share Link (No Account Needed)");
@@ -1172,9 +1172,9 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ Tab 3: Watchtower Health, Dark Web & Phishing Guard
+    // ------------------------------------------------------------ Tab 3: Password Health, Dark Web & Phishing Guard
 
-    fn vault_tab_watchtower(&mut self, ui: &mut egui::Ui) {
+    fn vault_tab_health(&mut self, ui: &mut egui::Ui) {
         let Some(data) = self.vault_ui.unlocked.clone() else { return };
         let sum = vault::audit_vault_health(&data);
         let w = ui.available_width();
@@ -1286,7 +1286,7 @@ impl App {
                         }
                     });
                     ui.add_space(10.0);
-                    // Phishing URL Guard (Dashlane-style)
+                    // Phishing URL Guard
                     vpanel(ui, |ui| {
                         ui.set_width(rw);
                         section_title(ui, "Phishing & Lookalike URL Guard");

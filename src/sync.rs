@@ -160,7 +160,7 @@ pub fn merge_bundle(local: &mut Persisted, remote: &SyncBundle) -> (usize, usize
         local.settings.theme_mode = remote.settings.theme_mode;
         local.settings.theme_accent = remote.settings.theme_accent;
         local.settings.weather_use_f = remote.settings.weather_use_f;
-        local.settings.weather_yall_mode = remote.settings.weather_yall_mode;
+        local.settings.weather_storm_mode = remote.settings.weather_storm_mode;
         local.settings.active_profile = remote.settings.active_profile.clone();
         local.settings.battery_charge_limit_alert = remote.settings.battery_charge_limit_alert;
         local.settings.battery_charge_limit_pct = remote.settings.battery_charge_limit_pct;
@@ -277,7 +277,7 @@ mod tests {
         local.settings.saved_locations.push(SavedLocation { name: "Austin, US".into(), lat: 30.26, lon: -97.74, pinned: true });
         let mut remote_set = Settings::default();
         remote_set.saved_locations.push(SavedLocation { name: "London, GB".into(), lat: 51.50, lon: -0.12, pinned: false });
-        remote_set.weather_yall_mode = true;
+        remote_set.weather_storm_mode = true;
         let remote = SyncBundle {
             version: 1,
             updated_ts: 999999,
@@ -304,7 +304,13 @@ mod tests {
         assert_eq!(locs, 1);
         assert_eq!(tasks, 1);
         assert_eq!(local.settings.saved_locations.len(), 2);
-        assert!(local.settings.weather_yall_mode);
+        assert!(local.settings.weather_storm_mode);
         assert_eq!(local.net_rules.len(), 1);
+    }
+
+    #[test]
+    fn storm_mode_reads_settings_saved_under_the_old_name() {
+        let s: Settings = serde_json::from_str(r#"{"weather_yall_mode":true}"#).unwrap();
+        assert!(s.weather_storm_mode);
     }
 }

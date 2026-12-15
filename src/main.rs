@@ -65,7 +65,7 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
-    // Developer CLI secret injection (1Password CLI style): resolves nc://Vault/Item/field using Touch ID / Keychain!
+    // Developer CLI secret injection: resolves nc://Vault/Item/field using Touch ID / Keychain!
     if let Some(sref) = secret_ref {
         match vault::read_envelope(&vault::vault_path())
             .and_then(|env| vault::unlock_with_touch_id().and_then(|k| vault::decrypt_vault(&env, &k)))
@@ -86,7 +86,7 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
-    // Headless CLI / URL-scheme automation commands (Rectangle/Shottr/Pearcleaner-style automation)
+    // Headless CLI / URL-scheme automation commands
     if let Some(cmd) = cmd_arg {
         let lower = cmd.to_lowercase();
         if let Some(lay) = lower.strip_prefix("snap:") {

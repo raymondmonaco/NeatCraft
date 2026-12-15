@@ -73,7 +73,7 @@ pub struct WeatherUiState {
     pub tex_cache: HashMap<String, egui::TextureHandle>,
     pub tab: WeatherTab,
 
-    // Map & Official Radar controls (Google Maps-style pan/zoom/multi-layer stack)
+    // Map & Official Radar controls (Interactive pan/zoom/multi-layer stack)
     pub map_lat: f64,
     pub map_lon: f64,
     pub map_zoom: u8,
@@ -231,8 +231,8 @@ impl App {
             if !pro.local_alerts.is_empty() {
                 badge(ui, &format!("{} ALERT(S)", pro.local_alerts.len()), bad());
             }
-            if self.p.settings.weather_yall_mode {
-                badge(ui, "Y'ALL MODE", warn());
+            if self.p.settings.weather_storm_mode {
+                badge(ui, "STORM MODE", warn());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, if pro.loading { "Updating…" } else { "Refresh Official" }, true).clicked() && !pro.loading {
@@ -243,11 +243,11 @@ impl App {
                     self.p.settings.weather_use_f = !use_f;
                     self.dirty = true;
                 }
-                let ym = self.p.settings.weather_yall_mode;
-                if ui.selectable_label(ym, "Y'all Mode").on_hover_text("High-contrast dark storm-tracking map & alert overlay style").clicked() {
-                    self.p.settings.weather_yall_mode = !ym;
-                    if self.p.settings.weather_yall_mode {
-                        self.weather_ui.basemap = BasemapStyle::YallMode;
+                let ym = self.p.settings.weather_storm_mode;
+                if ui.selectable_label(ym, "Storm Mode").on_hover_text("High-contrast dark storm-tracking map & alert overlay style").clicked() {
+                    self.p.settings.weather_storm_mode = !ym;
+                    if self.p.settings.weather_storm_mode {
+                        self.weather_ui.basemap = BasemapStyle::StormMode;
                     }
                     self.dirty = true;
                 }
@@ -502,7 +502,7 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ Tab 2: Official Radar & Satellite (Google Maps-Style Controls)
+    // ------------------------------------------------------------ Tab 2: Official Radar & Satellite (Interactive Controls)
 
     fn render_radar_pane(
         &mut self,
@@ -549,14 +549,14 @@ impl App {
         let (cx_t, cy_t) = weather_pro::lat_lon_to_tile(self.weather_ui.map_lat, self.weather_ui.map_lon, zoom);
         let tile_px = 256.0_f64;
 
-        // Track live cursor lat/lon for Google Maps-style coordinate readout
+        // Track live cursor lat/lon for Interactive coordinate readout
         if resp.hovered() && !over_hud {
             if let Some(pt) = pointer_pos {
                 let tx = cx_t + ((pt.x - rect.center().x) as f64) / tile_px;
                 let ty = cy_t + ((pt.y - rect.center().y) as f64) / tile_px;
                 self.weather_ui.hover_lat_lon = Some(weather_pro::tile_to_lat_lon(tx, ty, zoom));
             }
-            // Google Maps tactile cursor (Grab / Grabbing / Crosshair)
+            // tactile cursor (Grab / Grabbing / Crosshair)
             let cur_icon = if self.weather_ui.track_drawing {
                 egui::CursorIcon::Crosshair
             } else if resp.dragged() {
@@ -623,7 +623,7 @@ impl App {
             self.weather_ui.map_lon = nlo.clamp(-179.5, 179.5);
         }
 
-        // Double-click to zoom in toward clicked location (Google Maps standard)
+        // Double-click to zoom in toward clicked location
         if resp.double_clicked() && !over_hud && !self.weather_ui.track_drawing {
             let new_z = (self.weather_ui.map_zoom + 1).min(12);
             if new_z != self.weather_ui.map_zoom {
@@ -751,7 +751,7 @@ impl App {
             let spd = ((wind_spd as f32) * 1.4).clamp(14.0, 90.0);
             let vx = rad.sin() * spd;
             let vy = -rad.cos() * spd;
-            let pcol = if self.p.settings.weather_yall_mode {
+            let pcol = if self.p.settings.weather_storm_mode {
                 Color32::from_rgba_unmultiplied(255, 224, 96, 175)
             } else {
                 Color32::from_rgba_unmultiplied(120, 224, 255, 160)
@@ -786,7 +786,7 @@ impl App {
             }
         }
 
-        // Google Maps-style blue location dot pinned to the active city's real coordinates
+        // Interactive blue location dot pinned to the active city's real coordinates
         let home_pt = to_screen(home_ll.0, home_ll.1);
         if rect.contains(home_pt) {
             p.circle_filled(home_pt, 12.0, with_alpha(accent(), 52));
@@ -835,7 +835,7 @@ impl App {
             };
             p.text(pos2(leg.left(), leg.bottom() + 1.0), Align2::LEFT_BOTTOM, d_lbl, FontId::proportional(9.5), Color32::WHITE);
 
-            // Dynamic Google Maps Scale Bar & Live Coordinates (bottom-right, left of zoom stack)
+            // Dynamic Scale Bar & Live Coordinates (bottom-right, left of zoom stack)
             let mpp = weather_pro::meters_per_pixel(self.weather_ui.map_lat, zoom);
             let target_m = mpp * 84.0;
             let nice_steps = [1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 200_000.0, 500_000.0, 1_000_000.0, 2_000_000.0];
@@ -875,13 +875,13 @@ impl App {
             }
         }
 
-        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, if self.p.settings.weather_yall_mode { warn() } else { card_border() }), StrokeKind::Inside);
+        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, if self.p.settings.weather_storm_mode { warn() } else { card_border() }), StrokeKind::Inside);
 
         if !show_gmaps_hud {
             return;
         }
 
-        // ---- Floating Google Maps HUD Controls (interactive overlay widgets) ----
+        // ---- Floating HUD Controls (interactive overlay widgets) ----
         let hud_bg = if is_dark() { Color32::from_rgba_unmultiplied(24, 28, 36, 242) } else { Color32::from_rgba_unmultiplied(252, 253, 255, 244) };
         let hud_fg = if is_dark() { Color32::from_rgb(236, 240, 246) } else { Color32::from_rgb(30, 36, 46) };
         let hud_border = if is_dark() { Color32::from_rgb(64, 72, 86) } else { Color32::from_rgb(206, 214, 226) };
@@ -921,7 +921,7 @@ impl App {
             self.weather_ui.active_layers.retain(|x| *x != rl);
         }
 
-        // 2. Bottom-Left Google Maps-style "Layers" Card Button
+        // 2. Bottom-Left Interactive "Layers" Card Button
         let active_count = self.weather_ui.active_layers.len()
             + usize::from(self.weather_ui.show_spc_overlay)
             + usize::from(self.weather_ui.show_wind_particles);
@@ -938,7 +938,7 @@ impl App {
         let lfg = if self.weather_ui.layers_drawer_open { Color32::WHITE } else { hud_fg };
         lp.rect_filled(layers_btn_rect, CornerRadius::same(8), lbg);
         lp.rect_stroke(layers_btn_rect, CornerRadius::same(8), Stroke::new(1.5_f32, if self.weather_ui.layers_drawer_open { accent() } else { hud_border }), StrokeKind::Inside);
-        // Draw Google Maps-style stacked diamond layers glyph on left side of button
+        // Draw Interactive stacked diamond layers glyph on left side of button
         let ic = pos2(layers_btn_rect.left() + 20.0, layers_btn_rect.center().y);
         let top_d = vec![pos2(ic.x, ic.y - 9.0), pos2(ic.x + 10.0, ic.y - 4.0), pos2(ic.x, ic.y + 1.0), pos2(ic.x - 10.0, ic.y - 4.0)];
         lp.add(Shape::closed_line(top_d, Stroke::new(1.6_f32, lfg)));
@@ -956,7 +956,7 @@ impl App {
             self.weather_ui.layers_drawer_open = !self.weather_ui.layers_drawer_open;
         }
 
-        // 3. Floating Google Maps-Style Layers Drawer (when open)
+        // 3. Floating Interactive Layers Drawer (when open)
         if self.weather_ui.layers_drawer_open {
             let mut d_ui = ui.new_child(egui::UiBuilder::new().max_rect(drawer_rect));
             egui::Frame::new()
@@ -981,7 +981,7 @@ impl App {
                             for bm in BasemapStyle::ALL {
                                 if ui.selectable_label(self.weather_ui.basemap == bm, bm.label()).clicked() {
                                     self.weather_ui.basemap = bm;
-                                    self.p.settings.weather_yall_mode = bm == BasemapStyle::YallMode;
+                                    self.p.settings.weather_storm_mode = bm == BasemapStyle::StormMode;
                                     self.dirty = true;
                                 }
                             }
@@ -1032,7 +1032,7 @@ impl App {
                 });
         }
 
-        // 4. Bottom-Right Google Maps Control Stack: Recenter (⌖) + Zoom (+ / Z / −)
+        // 4. Bottom-Right Control Stack: Recenter (⌖) + Zoom (+ / Z / −)
         let mut z_ui = ui.new_child(egui::UiBuilder::new().max_rect(zoom_stack_rect));
         z_ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -1089,7 +1089,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
 
-        // Compact Top Ribbon (map pan/zoom/layers live directly on the map like Google Maps!)
+        // Compact Top Ribbon (map pan/zoom/layers live directly on the map!)
         vpanel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.weather_ui.layout_mode, MapLayoutMode::Single, "Single Map");
