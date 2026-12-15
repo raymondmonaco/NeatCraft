@@ -1,0 +1,34 @@
+# Building NeatCraft Installers (macOS, Windows & Linux)
+
+## macOS (Built & Ready Now)
+Already built on this Mac inside `dist/macos/`:
+- `NeatCraft.app` — standalone macOS application bundle (with the NeatCraft octopus icon)
+- `NeatCraft-0.1.0-macOS-arm64.dmg` — drag-to-Applications disk image
+- `NeatCraft-0.1.0-macOS-arm64.pkg` — double-click macOS installer
+
+To rebuild anytime on macOS:
+```bash
+bash packaging/macos/build-macos.sh
+```
+
+## Windows (`.exe` Setup Installer & Portable `.zip`)
+Run on a Windows PC (with Rust and optional NSIS installed via `winget install NSIS.NSIS`):
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-windows.ps1
+```
+Produces:
+- `dist/windows/NeatCraft-0.1.0-Windows-x64-Setup.exe` (full wizard installer + Start Menu & Desktop shortcuts + Uninstaller)
+- `dist/windows/NeatCraft-0.1.0-Windows-x64-Portable.zip`
+
+## Linux (`.deb`, `.AppImage`, & `.tar.gz`)
+Run on a Linux machine (Ubuntu/Debian/Fedora):
+```bash
+bash packaging/linux/build-linux.sh
+```
+Produces:
+- `dist/linux/neatcraft_0.1.0_amd64.deb` (Debian/Ubuntu installer)
+- `dist/linux/NeatCraft-0.1.0-Linux-x86_64.AppImage` (if `appimagetool` is installed)
+- `dist/linux/NeatCraft-0.1.0-Linux-x86_64.tar.gz` (portable archive with desktop entry & icon)
+
+## Automated All-3-Platforms Cloud Build
+Copy `packaging/release-workflow.yml` into `.github/workflows/release.yml` on GitHub to build macOS, Windows, and Linux installers automatically on native runners.

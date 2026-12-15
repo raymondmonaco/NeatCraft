@@ -1,0 +1,13 @@
+# Build output
+/target/
+/dist/
+*.dmg
+*.pkg
+
+# macOS
+.DS_Store
+._*
+
+# Local data and secrets
+.env
+*.ncvault

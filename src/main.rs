@@ -1,0 +1,150 @@
+//! NeatCraft: a Mac care, cleanup and system-monitoring app.
+
+mod app;
+mod apps;
+mod browser;
+mod capture_studio;
+mod dev_pkg;
+mod fsutil;
+mod malware;
+mod monitor;
+mod net_audit;
+mod reports;
+mod scan;
+mod scan2;
+mod sensors;
+mod spacelens;
+mod state;
+mod stats;
+mod sync;
+mod tasks;
+mod theme;
+mod tools;
+mod tray;
+mod ui_home;
+mod ui_menu;
+mod ui_monitor;
+mod ui_more;
+mod ui_power;
+mod ui_tool;
+mod ui_vault;
+mod ui_weather;
+mod vault;
+mod weather;
+mod weather_pro;
+mod windows_mgr;
+
+use std::path::PathBuf;
+
+#[allow(deprecated)]
+fn main() -> eframe::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut shot: Option<PathBuf> = None;
+    let mut page: Option<String> = None;
+    let mut theme_override: Option<String> = None;
+    let mut menu_override: Option<String> = None;
+    let mut cmd_arg: Option<String> = None;
+    let mut secret_ref: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--screenshot" => shot = args.next().map(PathBuf::from),
+            "--page" => page = args.next(),
+            "--theme" => theme_override = args.next(),
+            "--menu" => menu_override = args.next(),
+            "--cmd" => cmd_arg = args.next(),
+            "--secret" => secret_ref = args.next(),
+            "--help" | "-h" => {
+                println!("neatcraft [--screenshot <file.png>] [--page <name>] [--theme light|dark] [--menu overview|cpu|memory|disks|network|sensors] [--cmd snap:left|snap:right|snap:max|snap:center|capture:area|report] [--secret nc://Vault/Item/field]");
+                return Ok(());
+            }
+            other => {
+                if let Some(rest) = other.strip_prefix("neatcraft://") {
+                    cmd_arg = Some(rest.trim_matches('/').replace('/', ":"));
+                }
+            }
+        }
+    }
+    // Developer CLI secret injection (1Password CLI style): resolves nc://Vault/Item/field using Touch ID / Keychain!
+    if let Some(sref) = secret_ref {
+        match vault::read_envelope(&vault::vault_path())
+            .and_then(|env| vault::unlock_with_touch_id().and_then(|k| vault::decrypt_vault(&env, &k)))
+        {
+            Ok(data) => match vault::resolve_secret_ref(&data, &sref) {
+                Some(val) => {
+                    println!("{val}");
+                    return Ok(());
+                }
+                None => {
+                    eprintln!("neatcraft: secret not found for {sref}");
+                    std::process::exit(1);
+                }
+            },
+            Err(e) => {
+                eprintln!("neatcraft: could not unlock vault: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // Headless CLI / URL-scheme automation commands (Rectangle/Shottr/Pearcleaner-style automation)
+    if let Some(cmd) = cmd_arg {
+        let lower = cmd.to_lowercase();
+        if let Some(lay) = lower.strip_prefix("snap:") {
+            let p = state::Persisted::load();
+            let mut wm = windows_mgr::WindowManagerState::default();
+            wm.displays = windows_mgr::list_displays();
+            if let Ok(wins) = windows_mgr::list_open_windows(&p.settings.app_exceptions) {
+                wm.windows = wins;
+            }
+            if lay == "next_display" {
+                if let Err(e) = windows_mgr::move_to_display(&mut wm, 1) {
+                    eprintln!("neatcraft: {e}");
+                }
+                return Ok(());
+            } else if let Some(sl) = windows_mgr::SnapLayout::from_cmd(lay) {
+                match windows_mgr::apply_snap(&mut wm, sl, None) {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => eprintln!("neatcraft: {e}"),
+                }
+                return Ok(());
+            }
+        } else if lower == "report" {
+            let p = state::Persisted::load();
+            let s = monitor::Snapshot::default();
+            match reports::save_and_open_report(reports::ReportKind::FullHealth, &s, &p.battery_history) {
+                Ok(path) => println!("Saved report to {}", path.display()),
+                Err(e) => eprintln!("neatcraft: {e}"),
+            }
+            return Ok(());
+        } else if lower.starts_with("capture") {
+            page = Some("capture".into());
+        } else {
+            page = Some(lower);
+        }
+    }
+    let screenshot = shot.is_some();
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("NeatCraft")
+        .with_inner_size([1240.0, 800.0])
+        .with_min_inner_size([980.0, 640.0]);
+    if let Some(icon) = app::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    if screenshot {
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        {
+            viewport = viewport.with_window_level(eframe::egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    {
+        options.event_loop_builder = Some(Box::new(move |b| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            b.with_activate_ignoring_other_apps(!screenshot);
+        }));
+    }
+    options.run_and_return = false;
+    eframe::run_native("NeatCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, shot, page, theme_override, menu_override)))))
+}

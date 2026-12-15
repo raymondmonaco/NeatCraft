@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NeatCraft
+Comment=All-in-one system cleanup, protection, and live monitor
+Exec=neatcraft
+Icon=neatcraft
+Terminal=false
+Categories=System;Utility;Monitor;
+StartupWMClass=NeatCraft

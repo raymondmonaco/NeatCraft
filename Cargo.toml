@@ -1,0 +1,41 @@
+[package]
+name = "neatcraft"
+version = "0.1.0"
+edition = "2021"
+description = "NeatCraft - an all-in-one Mac care and system monitor app"
+
+[[bin]]
+name = "neatcraft"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31"
+sysinfo = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+sha1 = "0.10"
+sha2 = "0.10"
+ring = "0.17"
+base64 = "0.22"
+zeroize = "1"
+ureq = { version = "2", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = "0.19"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage", "NSWindow", "NSScreen", "NSRunningApplication", "NSEvent"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSArray", "NSString", "NSGeometry"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
