@@ -1,5 +1,8 @@
 name: Build NeatCraft Installers
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -51,3 +54,25 @@ jobs:
             dist/linux/*.deb
             dist/linux/*.tar.gz
             dist/linux/*.AppImage
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          gh release create "$GITHUB_REF_NAME" * \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "NeatCraft $GITHUB_REF_NAME" \
+            --notes-file ../packaging/RELEASE_NOTES.md

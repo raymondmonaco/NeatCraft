@@ -14,7 +14,11 @@ Write-Host "==> Portable ZIP created: $ZipPath"
 
 if (Get-Command makensis -ErrorAction SilentlyContinue) {
     Write-Host "==> Building Windows Setup.exe via NSIS..."
-    makensis "$PSScriptRoot\neatcraft.nsi"
+    # makensis resolves the script's relative paths from the current folder, so run it from here
+    Push-Location $PSScriptRoot
+    makensis neatcraft.nsi
+    if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+    Pop-Location
     Write-Host "==> Installer created: $DistDir\NeatCraft-0.1.0-Windows-x64-Setup.exe"
 } else {
     Write-Host "NOTE: Install NSIS (winget install NSIS.NSIS) and re-run to also generate the .exe installer."

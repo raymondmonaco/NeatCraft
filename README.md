@@ -9,6 +9,11 @@
 
 ---
 
+
+## Download
+
+Get the ready-to-run app for **macOS, Windows or Linux** from the [latest release](https://github.com/raymondmonaco/NeatCraft/releases/latest). No build tools needed. The release notes explain the one-time security prompt on first launch.
+
 ## Preview
 
 | Smart Care Dashboard (ArtCraft Light) | Official Weather Studio (NOAA / NWS) |
