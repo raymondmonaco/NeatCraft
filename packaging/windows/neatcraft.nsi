@@ -6,13 +6,13 @@ SetCompressor zlib
 !endif
 
 Name "NeatCraft"
-OutFile "../../dist/windows/NeatCraft-0.1.0-Windows-x64-Setup.exe"
+OutFile "..\..\dist\windows\NeatCraft-0.1.0-Windows-x64-Setup.exe"
 InstallDir "$PROGRAMFILES64\NeatCraft"
 InstallDirRegKey HKLM "Software\NeatCraft" "InstallDir"
 RequestExecutionLevel admin
 
-!define MUI_ICON "../../assets/icon.ico"
-!define MUI_UNICON "../../assets/icon.ico"
+!define MUI_ICON "..\..\assets\icon.ico"
+!define MUI_UNICON "..\..\assets\icon.ico"
 !define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_WELCOME
@@ -29,7 +29,7 @@ RequestExecutionLevel admin
 Section "NeatCraft" SecMain
   SetOutPath "$INSTDIR"
   File "${BIN_PATH}"
-  File "../../assets/icon.ico"
+  File "..\..\assets\icon.ico"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
