@@ -31,4 +31,4 @@ Produces:
 - `dist/linux/NeatCraft-0.1.0-Linux-x86_64.tar.gz` (portable archive with desktop entry & icon)
 
 ## Automated All-3-Platforms Cloud Build
-`.github/workflows/release.yml` builds the macOS, Windows, and Linux installers on native runners. Start it from the repo's **Actions** tab (Build NeatCraft Installers > Run workflow), or push a version tag such as `v0.1.0`. Download the installers from the finished run.
+`.github/workflows/release.yml` builds the macOS, Windows, and Linux installers on native runners. Start it from the repo's **Actions** tab (Build NeatCraft Installers > Run workflow), or push a version tag such as `v0.1.0`. When all three builds succeed, it publishes them as a GitHub Release (tagged with the version in `Cargo.toml`, such as `v0.1.0`), with SHA256 checksums. Running it again for the same version replaces the files. Bump `version` in `Cargo.toml` before releasing a new version.
