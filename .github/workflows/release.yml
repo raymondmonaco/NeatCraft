@@ -19,7 +19,7 @@ jobs:
         with:
           name: neatcraft-macos
           path: |
-            dist/macos/*.dmg
+            dist/macos/NeatCraft-*.dmg
             dist/macos/*.pkg
 
   windows:
