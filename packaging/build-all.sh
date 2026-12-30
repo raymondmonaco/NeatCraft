@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Packages already-built (or newly built) macOS, Windows x64, and Linux x86_64 installers into dist/.
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.1.0"
+VERSION="$(grep -m1 '^version' "$APP_DIR/Cargo.toml" | cut -d'"' -f2)"
 
 echo "==> 1. Packaging macOS (.app, .dmg, .pkg)..."
 bash "$APP_DIR/packaging/macos/build-macos.sh"
@@ -23,7 +23,7 @@ rm -f "$WIN_DIST/NeatCraft-${VERSION}-Windows-x64-Portable.zip"
 (cd "$WIN_DIST" && zip -q "$WIN_DIST/NeatCraft-${VERSION}-Windows-x64-Portable.zip" neatcraft.exe)
 (cd "$APP_DIR/assets" && zip -q "$WIN_DIST/NeatCraft-${VERSION}-Windows-x64-Portable.zip" icon.ico)
 if command -v makensis >/dev/null 2>&1; then
-  (cd "$APP_DIR/packaging/windows" && makensis -V2 "-DBIN_PATH=../../dist/windows/neatcraft.exe" neatcraft.nsi) || echo "NOTE: makensis skipped on host; portable Windows .exe and .zip are ready."
+  (cd "$APP_DIR/packaging/windows" && makensis -V2 "-DVERSION=${VERSION}" "-DBIN_PATH=../../dist/windows/neatcraft.exe" neatcraft.nsi) || echo "NOTE: makensis skipped on host; portable Windows .exe and .zip are ready."
 fi
 
 echo "==> 3. Packaging Linux x86_64 (.tar.gz & .deb)..."

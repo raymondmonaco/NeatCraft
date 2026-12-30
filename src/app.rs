@@ -216,7 +216,8 @@ pub struct App {
     pub seen_weather_alerts: std::collections::HashSet<String>,
     pub bat_limit_notified: bool,
     pub bat_low_notified: bool,
-    pub update_status: String,
+    pub updater: crate::updater::Updater,
+    pub update_seen: crate::updater::Phase,
     pub quit: bool,
 }
 
@@ -302,7 +303,8 @@ impl App {
             seen_weather_alerts: std::collections::HashSet::new(),
             bat_limit_notified: false,
             bat_low_notified: false,
-            update_status: String::new(),
+            updater: crate::updater::Updater::new(),
+            update_seen: crate::updater::Phase::Idle,
             quit: false,
             p,
         };
@@ -324,6 +326,9 @@ impl App {
             }
         }
         app.reminders();
+        if app.shot.is_none() {
+            app.finish_last_update();
+        }
         app
     }
 
@@ -352,6 +357,10 @@ impl App {
             if let Some(t) = MonTab::ALL.iter().find(|t| t.name().to_lowercase().replace(' ', "").starts_with(&rest.replace(' ', ""))) {
                 self.mon_tab = *t;
             }
+            return;
+        }
+        if k == "update" {
+            self.show_update();
             return;
         }
         self.page = match k.as_str() {
@@ -968,6 +977,7 @@ impl App {
             if busy {
                 ui.label(egui::RichText::new("· Working…").size(11.0).color(p.accent));
             }
+            self.update_statusbar(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
                 let dark = self.p.settings.theme_mode == ThemeMode::Dark;
@@ -1149,6 +1159,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame += 1;
         self.poll_jobs();
+        self.update_tick(ctx);
         self.snap = self.monitor.get();
         if self.last_sync.elapsed().as_secs_f32() > 2.0 {
             self.last_sync = Instant::now();
@@ -1265,6 +1276,7 @@ impl eframe::App for App {
             self.top_menu_popover(ctx);
             self.tray_dropdown_viewport(ctx);
             self.pinned_shot_viewports(ctx);
+            self.update_window(ctx);
             if let Some((msg, at)) = self.toast.clone() {
                 if at.elapsed().as_secs_f32() < 4.0 {
                     egui::Area::new(egui::Id::new("toast")).anchor(Align2::CENTER_BOTTOM, vec2(110.0, -24.0)).show(ctx, |ui| {
@@ -1295,6 +1307,12 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.shot.is_none() {
             self.p.save();
+        }
+        // After saving, so the new version reads this one's data
+        if let Some(next) = self.updater.relaunch.take() {
+            if let Err(e) = next.start() {
+                eprintln!("neatcraft: couldn't reopen after the update: {e}");
+            }
         }
     }
 }

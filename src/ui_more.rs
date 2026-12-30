@@ -605,9 +605,11 @@ impl App {
                         }
                     });
                 });
-                if !self.update_status.is_empty() {
+                ui.add_space(4.0);
+                ui.checkbox(&mut self.p.settings.auto_update_check, "Check for NeatCraft updates automatically (NeatCraft always asks before downloading)");
+                if let Some((line, col)) = self.update_summary() {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&self.update_status).size(12.0).color(good()));
+                    ui.label(RichText::new(line).size(12.0).color(col));
                 }
             });
             if let Some(dir) = set_detected_sync {
@@ -697,9 +699,7 @@ impl App {
                 }
             }
             if check_updates {
-                self.p.last_update_check = Some(now_secs());
-                self.update_status = format!("NeatCraft v{} is up to date (checked {}).", env!("CARGO_PKG_VERSION"), chrono::Local::now().format("%H:%M"));
-                self.dirty = true;
+                self.show_update();
             }
             if open_rules {
                 self.page = Page::Tool(ToolId::Monitor);

@@ -57,6 +57,7 @@ Every page also opens from the sidebar. NeatCraft can run commands without openi
 - **Monitor and tray.** [`src/monitor.rs`](src/monitor.rs) reads system stats through [`sysinfo`](https://github.com/GuillaumeGomez/sysinfo), with the platform readers in [`src/sensors.rs`](src/sensors.rs). [`src/tray.rs`](src/tray.rs) draws the menu bar graphs.
 - **Network Guard.** [`src/net_audit.rs`](src/net_audit.rs) lists each process's open connections using the system's own tools. Your allow and block rules raise alerts, but they don't block traffic.
 - **Sync.** [`src/sync.rs`](src/sync.rs) finds a shared folder (iCloud Drive, OneDrive, Dropbox, Google Drive, Nextcloud, Syncthing or one you pick). It merges saved places, tasks, rules, battery history and settings both ways. The vault syncs as its encrypted file.
+- **Updates.** [`src/updater.rs`](src/updater.rs) asks GitHub for the newest release at launch and once a day, then asks you before it downloads anything. It picks the installer that matches your copy (macOS app, Windows setup or portable, `.deb`, AppImage or tarball), checks its SHA-256, and installs it when you agree to restart. You can turn the automatic check off in Settings.
 - **Releases.** [`.github/workflows/release.yml`](.github/workflows/release.yml) builds the macOS, Windows and Linux installers with the scripts in [`packaging/`](packaging). When all three succeed, it publishes them as a GitHub Release with SHA-256 checksums. See [PACKAGING.md](PACKAGING.md).
 
 Built with Rust (2021 edition), egui 0.31, ring, ureq and rustls.
