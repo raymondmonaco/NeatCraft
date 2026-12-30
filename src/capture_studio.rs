@@ -271,21 +271,17 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
         #[cfg(target_os = "windows")]
         {
             let _ = mode;
-            let p_str = save_path.to_string_lossy().replace('\'', "''");
+            let p_str = crate::fsutil::ps_quote(&save_path.to_string_lossy());
             let ps = format!(
                 "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
                  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
                  $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); \
                  $g = [System.Drawing.Graphics]::FromImage($bmp); \
                  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); \
-                 $bmp.Save('{p_str}', [System.Drawing.Imaging.ImageFormat]::Png); \
+                 $bmp.Save({p_str}, [System.Drawing.Imaging.ImageFormat]::Png); \
                  $g.Dispose(); $bmp.Dispose()"
             );
-            let ok = crate::fsutil::command("powershell")
-                .args(["-NoProfile", "-Command", &ps])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
+            let ok = crate::fsutil::powershell(&ps).is_ok();
             if ok && save_path.exists() {
                 if let Ok(im) = image::open(&save_path) {
                     if let Ok(mut g) = out.lock() {
@@ -455,7 +451,7 @@ print(lines.joined(separator: "\n"))
 pub fn copy_png_to_clipboard(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let p = path.to_string_lossy().replace('"', "\\\"");
+        let p = crate::fsutil::applescript_escape(&path.to_string_lossy());
         let script = format!("set the clipboard to (read (POSIX file \"{p}\") as «class PNGf»)");
         let st = crate::fsutil::command("osascript")
             .args(["-e", &script])
@@ -469,10 +465,9 @@ pub fn copy_png_to_clipboard(path: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let p = path.to_string_lossy().replace('\'', "''");
-        let ps = format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{p}'))");
-        let _ = crate::fsutil::command("powershell").args(["-NoProfile", "-Command", &ps]).status();
-        Ok(())
+        let p = crate::fsutil::ps_quote(&path.to_string_lossy());
+        let ps = format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile({p}))");
+        crate::fsutil::powershell(&ps).map(|_| ())
     }
     #[cfg(target_os = "linux")]
     {

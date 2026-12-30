@@ -7,6 +7,7 @@ use crate::fsutil::{self, hp};
 use crate::scan::*;
 use crate::tools::ToolId;
 use serde_json::Value;
+use crate::fsutil::ps_quote as q;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,19 +22,6 @@ pub fn scan(job: &Shared, tool: ToolId, _params: &ScanParams) -> Option<ScanOutp
         ToolId::Updater => scan_updates(job),
         _ => return None,
     })
-}
-
-/// Quotes a value for PowerShell. Curly quotes end a string there too.
-fn q(s: &str) -> String {
-    let mut out = String::from("'");
-    for c in s.chars() {
-        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
-            out.push(c);
-        }
-        out.push(c);
-    }
-    out.push('\'');
-    out
 }
 
 /// Runs a script that fills `$o` with objects and returns them.

@@ -875,7 +875,7 @@ fn evaluate(st: &mut RuleState, s: &Snapshot, inp: &RuleInput) -> Vec<Fired> {
 pub fn notify(title: &str, body: &str) {
     #[cfg(target_os = "macos")]
     {
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let esc = fsutil::applescript_escape;
         let script = format!("display notification \"{}\" with title \"NeatCraft\" subtitle \"{}\"", esc(body), esc(title));
         let _ = crate::fsutil::command("osascript").arg("-e").arg(script).spawn();
     }
@@ -886,13 +886,12 @@ pub fn notify(title: &str, body: &str) {
     #[cfg(target_os = "windows")]
     {
         // shows as a normal Windows notification; the script stays alive until it's been read
-        let esc = |s: &str| s.replace(['\'', '\u{2018}', '\u{2019}'], "''");
         let script = format!(
             "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $n=New-Object System.Windows.Forms.NotifyIcon; \
              $n.Icon=[System.Drawing.SystemIcons]::Information; $n.Text='NeatCraft'; $n.Visible=$true; \
-             $n.ShowBalloonTip(8000,'{}','{}','None'); Start-Sleep -Seconds 9; $n.Dispose()",
-            esc(title),
-            esc(if body.is_empty() { " " } else { body })
+             $n.ShowBalloonTip(8000,{},{},'None'); Start-Sleep -Seconds 9; $n.Dispose()",
+            fsutil::ps_quote(title),
+            fsutil::ps_quote(if body.is_empty() { " " } else { body })
         );
         std::thread::spawn(move || {
             let _ = fsutil::powershell(&script);

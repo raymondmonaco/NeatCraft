@@ -4,6 +4,7 @@ use crate::fsutil::{self, hp};
 use crate::scan::*;
 use crate::tools::ToolId;
 use std::collections::HashMap;
+use crate::fsutil::sh_quote as q;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,11 +19,6 @@ pub fn scan(job: &Shared, tool: ToolId, _params: &ScanParams) -> Option<ScanOutp
         ToolId::Updater => scan_updates(job),
         _ => return None,
     })
-}
-
-/// Quotes a value for sh.
-fn q(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn xdg(var: &str, fallback: &str) -> PathBuf {
