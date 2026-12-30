@@ -160,7 +160,7 @@ fn draw_day_night(frame: &MapFrame, unix: f64, dark_map: bool) {
     let r = frame.proj.rect;
     const NX: usize = 72;
     const NY: usize = 44;
-    let (shade, strength) = if dark_map { (Color32::from_rgb(0, 2, 10), 0.62) } else { (Color32::from_rgb(18, 28, 66), 0.52) };
+    let (shade, strength) = if dark_map { (Color32::from_rgb(0, 2, 10), 0.48) } else { (Color32::from_rgb(18, 28, 66), 0.36) };
     let mut m = Mesh::default();
     for j in 0..=NY {
         for i in 0..=NX {
@@ -180,7 +180,7 @@ fn draw_day_night(frame: &MapFrame, unix: f64, dark_map: bool) {
     }
     frame.painter.add(Shape::mesh(m));
 
-    let gold = Color32::from_rgb(244, 190, 84);
+    let gold = if dark_map { Color32::from_rgb(244, 190, 84) } else { Color32::from_rgb(206, 132, 12) };
     for world in frame.proj.worlds() {
         let line: Vec<Pos2> = (-180..=180).step_by(2).map(|lo| frame.proj.to_screen_in(world, intel::terminator_lat(lo as f64, sun), lo as f64)).collect();
         frame.painter.add(Shape::line(line, Stroke::new(1.2_f32, with_alpha(gold, 150))));
@@ -242,7 +242,7 @@ fn draw_cables(frame: &MapFrame, dark_map: bool, pointer: Option<Pos2>, picked: 
     near.map(|n| n.1)
 }
 
-fn draw_quakes(frame: &MapFrame, quakes: &[Quake], unix: f64, pointer: Option<Pos2>, picked: Option<&str>) -> Option<usize> {
+fn draw_quakes(frame: &MapFrame, quakes: &[Quake], unix: f64, dark_map: bool, pointer: Option<Pos2>, picked: Option<&str>) -> Option<usize> {
     let mut near: Option<(f32, usize)> = None;
     let mut order: Vec<usize> = (0..quakes.len()).collect();
     // Small ones last, so that a large circle never hides them.
@@ -262,7 +262,7 @@ fn draw_quakes(frame: &MapFrame, quakes: &[Quake], unix: f64, pointer: Option<Po
             frame.painter.circle_stroke(at, r + 16.0 * t, Stroke::new(1.5_f32, c.gamma_multiply(1.0 - t)));
         }
         if picked == Some(q.id.as_str()) {
-            frame.painter.circle_stroke(at, r + 4.0, Stroke::new(2.0_f32, Color32::WHITE));
+            frame.painter.circle_stroke(at, r + 4.0, Stroke::new(2.0_f32, if dark_map { Color32::WHITE } else { accent() }));
         }
         if let Some(d) = pointer.map(|p| p.distance(at)).filter(|d| *d < r.max(7.0)) {
             if near.is_none_or(|n| d < n.0) {
@@ -288,8 +288,9 @@ fn draw_sats(frame: &MapFrame, live: &[LiveSat], dark_map: bool, pointer: Option
                 frame.painter.circle_filled(at, 1.4, if dark_map { c } else { Color32::from_rgb(104, 76, 196) });
             }
             SatGroup::Stations => {
-                frame.painter.circle_filled(at, 7.0, with_alpha(c, 60));
-                frame.painter.circle(at, 3.8, c, edge);
+                let d = [vec2(0.0, -6.0), vec2(6.0, 0.0), vec2(0.0, 6.0), vec2(-6.0, 0.0)];
+                frame.painter.circle_filled(at, 10.0, with_alpha(c, 50));
+                frame.painter.add(Shape::convex_polygon(d.map(|v| at + v).to_vec(), c, edge));
             }
             _ => {
                 frame.painter.circle(at, 2.6, c, edge);
@@ -358,6 +359,14 @@ fn overlay_panel(ui: &mut egui::Ui, rect: Rect, id: &str, add: impl FnOnce(&mut 
 }
 
 // ------------------------------------------------------------ the page
+
+fn inspector_height(p: &Picked) -> f32 {
+    match p {
+        Picked::Quake(_) => 330.0,
+        Picked::Sat(_) => 352.0,
+        Picked::Cable(_) => 230.0,
+    }
+}
 
 struct View {
     quakes: intel::Feed<Quake>,
@@ -430,7 +439,7 @@ impl App {
 
         // Positions, the night side and the pulse on new earthquakes all move with time.
         let pulsing = self.intel_on(IntelLayer::Quakes) && v.quakes.data.iter().any(|q| unix - (q.time as f64) < 3600.0);
-        ctx.request_repaint_after(Duration::from_millis(if pulsing || self.intel_ui.follow { 50 } else if self.intel_ui.map.zoom() > 5.0 { 200 } else { 1000 }));
+        ctx.request_repaint_after(Duration::from_millis(if self.intel_ui.follow { 50 } else if pulsing { 100 } else if self.intel_ui.map.zoom() > 5.0 { 200 } else { 1000 }));
     }
 
     fn intel_map(&mut self, ui: &mut egui::Ui, rect: Rect, v: &View) {
@@ -464,7 +473,7 @@ impl App {
         self.intel_ui.map.draw_labels(&frame, &mut taken);
         if self.intel_on(IntelLayer::Quakes) {
             let sel = if let Some(Picked::Quake(id)) = &picked { Some(id.as_str()) } else { None };
-            if let Some(i) = draw_quakes(&frame, &v.quakes.data, v.unix, pointer, sel) {
+            if let Some(i) = draw_quakes(&frame, &v.quakes.data, v.unix, dark_map, pointer, sel) {
                 let q = &v.quakes.data[i];
                 hit = Some((Picked::Quake(q.id.clone()), format!("M{:.1} · {}", q.mag, q.place)));
             }
@@ -511,7 +520,9 @@ impl App {
         if self.intel_on(IntelLayer::Cables) {
             credit.push("Cables: © OpenStreetMap contributors");
         }
-        let inset = if self.intel_ui.picked.is_some() { 312.0 } else { 0.0 };
+        // The details panel sits above the zoom buttons unless the window is too short for both.
+        let covered = self.intel_ui.picked.as_ref().is_some_and(|p| rect.height() < inspector_height(p) + 130.0);
+        let inset = if covered { 312.0 } else { 0.0 };
         map_controls(ui, &mut self.intel_ui.map, &frame, inset, &credit.join(" · "));
     }
 
@@ -568,7 +579,7 @@ impl App {
                 let s = intel::subsolar_point(v.unix);
                 format!("Sun overhead at {}", coords(s.0, s.1))
             }
-            IntelLayer::Cables => format!("{} mapped cables", thousands(intel::cables().len() as f64)),
+            IntelLayer::Cables => format!("{} cables, not every one is mapped", thousands(intel::cables().len() as f64)),
             IntelLayer::Quakes => match (&v.quakes.error, v.quakes.at) {
                 (Some(e), 0) => e.clone(),
                 (Some(_), at) => format!("Offline. Last updated {}", ago(at)),
@@ -655,7 +666,8 @@ impl App {
         }
         for (i, c) in intel::cables().iter().enumerate().filter(|(_, c)| c.name.to_lowercase().contains(q)).take(12) {
             if row(ui, CABLE, &c.name, "Undersea cable") {
-                let zoom = (360.0 / (c.bbox.2 - c.bbox.0).max(1.0)).log2() + 1.0;
+                let span = (c.bbox.2 - c.bbox.0).max((c.bbox.3 - c.bbox.1) * 1.6).max(1.0);
+                let zoom = (360.0 / span).log2() + 0.8;
                 go = Some((IntelLayer::Cables, Picked::Cable(i), (c.bbox.1 + c.bbox.3) / 2.0, (c.bbox.0 + c.bbox.2) / 2.0, Some(zoom.clamp(2.0, 7.0))));
             }
         }
@@ -691,12 +703,7 @@ impl App {
     /// Details of the picked object, on the right.
     fn intel_inspector(&mut self, ui: &mut egui::Ui, map: Rect, v: &View) {
         let Some(picked) = self.intel_ui.picked.clone() else { return };
-        let h = match &picked {
-            Picked::Quake(_) => 330.0,
-            Picked::Sat(_) => 352.0,
-            Picked::Cable(_) => 210.0,
-        };
-        let rect = Rect::from_min_size(pos2(map.right() - 312.0, map.top() + 12.0), vec2(300.0, f32::min(h, map.height() - 24.0)));
+        let rect = Rect::from_min_size(pos2(map.right() - 312.0, map.top() + 12.0), vec2(300.0, inspector_height(&picked).min(map.height() - 24.0)));
         overlay_panel(ui, rect, "intel_inspector", |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
             let close: bool;
@@ -778,7 +785,11 @@ impl App {
                         fact(ui, "In service", c.year.to_string());
                     }
                     fact(ui, "Mapped length", km_mi(c.length_km()));
-                    ui.label(RichText::new("Drawn by OpenStreetMap volunteers. Routes are approximate and some cables are missing.").size(11.0).color(text_dim()));
+                    let route = if c.guessed { "Part of this route is a guess." } else { "The route is approximate." };
+                    ui.label(RichText::new(format!("{route} Mapped by OpenStreetMap volunteers, who haven't mapped every cable.")).size(11.0).color(text_dim()));
+                    if ui.link(RichText::new("OpenStreetMap copyright and license").size(11.0)).clicked() {
+                        fsutil::open_url("https://www.openstreetmap.org/copyright");
+                    }
                 }
             }
             if close {

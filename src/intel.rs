@@ -281,7 +281,7 @@ impl SatGroup {
 
     pub fn color(self) -> [u8; 3] {
         match self {
-            SatGroup::Stations => [255, 214, 92],
+            SatGroup::Stations => [255, 132, 208],
             SatGroup::Bright => [236, 240, 248],
             SatGroup::Weather => [96, 208, 255],
             SatGroup::Navigation => [134, 232, 150],
@@ -545,6 +545,9 @@ pub struct Cable {
     /// Year the cable entered service, 0 if unknown.
     #[serde(rename = "y", default)]
     pub year: u16,
+    /// The mappers marked part of the route as a guess.
+    #[serde(rename = "g", default)]
+    pub guessed: bool,
     /// Lines as `[lon, lat]` pairs.
     #[serde(rename = "p")]
     pub parts: Vec<Vec<[f64; 2]>>,
@@ -559,7 +562,7 @@ impl Cable {
     }
 }
 
-/// Every cable in the bundled extract, longest first. Empty if the file can't be read.
+/// Every cable in the bundled extract. Empty if the file can't be read.
 pub fn cables() -> &'static [Cable] {
     static C: OnceLock<Vec<Cable>> = OnceLock::new();
     C.get_or_init(|| {
@@ -654,8 +657,9 @@ mod tests {
         assert!(lat.abs() < 1e-9 && lon.abs() < 1e-6 && (alt - 500.0).abs() < 1e-6);
         let (lat, _, alt) = teme_to_geodetic([0.0, 0.0, 6356.752 + 700.0], t);
         assert!((lat - 90.0).abs() < 1e-6 && (alt - 700.0).abs() < 0.01);
-        // GMST on 2024-01-01 00:00 UT is 6h 40m 25s.
-        assert!((g.to_degrees() / 15.0 - 6.6736).abs() < 0.001, "{}", g.to_degrees() / 15.0);
+        // The orbit library has its own sidereal time, from the older IAU formula.
+        let theirs = sgp4::iau_epoch_to_sidereal_time(j2000_days(t) / 365.25);
+        assert!((g - theirs).abs() < 1e-5, "{g} {theirs}");
     }
 
     #[test]

@@ -22,6 +22,7 @@ NeatCraft is one desktop app for looking after your computer: cleanup, a live sy
 - **Password Vault**: logins with built-in two-factor codes, passkeys and SSH keys, cards, identities, notes and files, all encrypted on your computer.
 - **Power tools**: window snapping and tiling, a capture studio with annotation, redaction and a color picker, quick tasks, Network Guard and printable hardware reports.
 - **Weather Studio**: forecasts, radar, satellite, alerts and models from NOAA, the National Weather Service, MET Norway, Environment Canada and NASA.
+- **Intel**: a world map with layers you switch on and off for day and night, undersea cables, recent earthquakes and live satellites.
 
 ## Tools
 
@@ -39,6 +40,7 @@ NeatCraft is one desktop app for looking after your computer: cleanup, a live sy
 | System Monitor | `--page monitor` | Tabs for CPU, GPU, memory, disks, network, sensors, battery, weather, stargazing, rules and the menu bar |
 | Password Vault | `--page vault` | Encrypted vault with a Master Password and Secret Key, or Passwordless login with a device key |
 | Weather Studio | `--page weather` | Dashboard, radar and satellite, alerts, models and soundings, aviation and space weather |
+| Intel | `--page intel` | World map of earthquakes, satellites, undersea cables, and day and night. `--page intel:quakes,satellites` opens it with only those layers |
 | My Tools | `--page tools` | Every tool in one list. Star the ones you use most |
 | Cleanup, Protection, Performance, Applications, My Clutter | `--page cleanup` and so on | The scanners and their results |
 
@@ -54,6 +56,7 @@ Every page also opens from the sidebar. NeatCraft can run commands without openi
 - **Vault.** [`src/vault.rs`](src/vault.rs) encrypts with AES-256-GCM, using a key derived by PBKDF2-HMAC-SHA256 at 600,000 rounds from your Master Password and a 128-bit Secret Key (both through [`ring`](https://github.com/briansmith/ring)). Unlocking with your device uses the macOS Keychain and Touch ID, Windows DPAPI, or Linux Secret Service (`secret-tool`). Breach checks send only the first five characters of a password's SHA-1 hash to the [Have I Been Pwned](https://haveibeenpwned.com/API/v3#PwnedPasswords) range API.
 - **Malware scanner.** [`src/malware.rs`](src/malware.rs) combines SHA-256 signatures, rules about where a program lives and how it starts, a hand-tuned logistic score and "on paper" emulation of scripts. The thresholds and weights are documented in [MECHANICS.md](MECHANICS.md) and [`mechanics.json`](mechanics.json).
 - **Weather.** [`src/weather.rs`](src/weather.rs) uses `api.weather.gov` for US forecasts and `api.met.no` everywhere else. [`src/weather_pro.rs`](src/weather_pro.rs) adds radar and satellite map layers from NOAA, Environment Canada and NASA GIBS, plus SPC outlooks, NHC hurricanes, aviation METAR and TAF reports, and space weather.
+- **Intel.** [`src/intel.rs`](src/intel.rs) reads earthquakes from the USGS and satellite orbits from [CelesTrak](https://celestrak.org), then works out satellite positions and the night side on your computer. Orbits are downloaded at most every two hours, as CelesTrak asks. Undersea cables come with the app, from [OpenStreetMap](https://www.openstreetmap.org/copyright). The map itself is in [`src/map_view.rs`](src/map_view.rs).
 - **Monitor and tray.** [`src/monitor.rs`](src/monitor.rs) reads system stats through [`sysinfo`](https://github.com/GuillaumeGomez/sysinfo), with the platform readers in [`src/sensors.rs`](src/sensors.rs). [`src/tray.rs`](src/tray.rs) draws the menu bar graphs.
 - **Network Guard.** [`src/net_audit.rs`](src/net_audit.rs) lists each process's open connections using the system's own tools. Your allow and block rules raise alerts, but they don't block traffic.
 - **Sync.** [`src/sync.rs`](src/sync.rs) finds a shared folder (iCloud Drive, OneDrive, Dropbox, Google Drive, Nextcloud, Syncthing or one you pick). It merges saved places, tasks, rules, battery history and settings both ways. The vault syncs as its encrypted file.
@@ -91,4 +94,4 @@ To add a tool, register it in [`src/tools.rs`](src/tools.rs), draw its page in o
 
 ## License
 
-[MIT](LICENSE). Built by [@raymondmonaco](https://github.com/raymondmonaco).
+[MIT](LICENSE), except the undersea cable data in [`assets/intel`](assets/intel), which is © OpenStreetMap contributors under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Built by [@raymondmonaco](https://github.com/raymondmonaco).

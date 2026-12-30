@@ -1070,37 +1070,41 @@ impl App {
                 app.page = page;
             }
         };
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("WORKSPACE").size(10.0).color(p.text_faint));
+        // Short windows scroll the list. Notifications and Settings stay at the bottom.
+        let list_h = (ui.available_height() - 70.0).max(80.0);
+        egui::ScrollArea::vertical().id_salt("nav_list").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("WORKSPACE").size(10.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            nav(ui, self, Page::SmartCare, "Smart Care", "smart", 0, None);
+            nav(ui, self, Page::Activity, "My Activity", "activity", 0, None);
+            nav(ui, self, Page::Tools, "My Tools", "tools", 0, None);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("MODULES").size(10.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            for m in Module::ALL {
+                nav(ui, self, Page::Module(m), m.name(), m.glyph(), 0, None);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("UTILITIES").size(10.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
+            nav(ui, self, Page::Tool(ToolId::Intel), ToolId::Intel.name(), ToolId::Intel.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Tasks), ToolId::Tasks.name(), ToolId::Tasks.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Monitor), ToolId::Monitor.name(), ToolId::Monitor.glyph(), 0, Some(("LIVE", p.good)));
         });
-        ui.add_space(2.0);
-        nav(ui, self, Page::SmartCare, "Smart Care", "smart", 0, None);
-        nav(ui, self, Page::Activity, "My Activity", "activity", 0, None);
-        nav(ui, self, Page::Tools, "My Tools", "tools", 0, None);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("MODULES").size(10.0).color(p.text_faint));
-        });
-        ui.add_space(2.0);
-        for m in Module::ALL {
-            nav(ui, self, Page::Module(m), m.name(), m.glyph(), 0, None);
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("UTILITIES").size(10.0).color(p.text_faint));
-        });
-        ui.add_space(2.0);
-        nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
-        nav(ui, self, Page::Tool(ToolId::Intel), ToolId::Intel.name(), ToolId::Intel.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Tasks), ToolId::Tasks.name(), ToolId::Tasks.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Monitor), ToolId::Monitor.name(), ToolId::Monitor.glyph(), 0, Some(("LIVE", p.good)));
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(8.0);
             nav(ui, self, Page::Settings, "Settings", "gear", 0, None);
