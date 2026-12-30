@@ -17,6 +17,11 @@ jobs:
           sed -i '' '1,5s/^version = .*/version = "0.1.1"/' Cargo.toml
           bash packaging/macos/build-macos.sh
       - run: bash .github/temp/update-mac.sh
+      - name: Print pictures
+        if: always()
+        run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip -q install pillow
+          /tmp/v/bin/python .github/temp/print.py shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-update-shots, path: shots-out }
@@ -42,6 +47,10 @@ jobs:
           ./.github/temp/update-windows.ps1 -Kind portable; $a = $LASTEXITCODE
           ./.github/temp/update-windows.ps1 -Kind setup; $b = $LASTEXITCODE
           Stop-Process $feed.Id; "portable $a, setup $b"; if ($a -or $b) { exit 1 }
+      - name: Print pictures
+        if: always()
+        shell: bash
+        run: pip -q install pillow && python .github/temp/print.py shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-update-shots, path: shots-out }
@@ -63,6 +72,10 @@ jobs:
       - shell: bash
         env: { GALLIUM_DRIVER: llvmpipe }
         run: bash .github/temp/zone.sh target/debug/neatcraft
+      - name: Print pictures
+        if: always()
+        shell: bash
+        run: pip install -q --break-system-packages pillow && python3 .github/temp/print.py shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "zone-${{ matrix.os }}", path: shots-out }

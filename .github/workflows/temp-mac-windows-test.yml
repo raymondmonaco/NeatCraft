@@ -47,6 +47,11 @@ jobs:
           PAGES: vault screen windows capture netguard devpkg tasks spacelens freeram browser
           SCANS: junk login background uninstaller malware
         run: bash .github/temp/shots.sh dist/macos/NeatCraft.app/Contents/MacOS/neatcraft shots-out
+      - name: Print pictures
+        if: always()
+        run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip -q install pillow
+          /tmp/v/bin/python .github/temp/print.py shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-shots, path: shots-out }
@@ -100,9 +105,8 @@ jobs:
           ./packaging/windows/build-windows.ps1
       - name: Opens without a graphics driver
         if: always()
-        shell: bash
-        env: { ONLY: 1 }
-        run: bash .github/temp/shots.sh target/release/neatcraft.exe shots-nodriver
+        shell: pwsh
+        run: ./.github/temp/nodriver.ps1
       - name: Add a software graphics driver
         if: always()
         shell: bash
@@ -121,6 +125,10 @@ jobs:
           PAGES: vault screen windows capture netguard devpkg tasks spacelens
           SCANS: junk login background uninstaller updater malware
         run: bash .github/temp/shots.sh run/neatcraft.exe shots-out
+      - name: Print pictures
+        if: always()
+        shell: bash
+        run: pip -q install pillow && python .github/temp/print.py shots-out shots-nodriver
       - uses: actions/upload-artifact@v4
         if: always()
         with:
