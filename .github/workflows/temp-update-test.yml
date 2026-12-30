@@ -75,7 +75,7 @@ jobs:
       - name: Print pictures
         if: always()
         shell: bash
-        run: pip install -q --break-system-packages pillow && python3 .github/temp/print.py shots-out
+        run: (pip3 install -q --break-system-packages pillow || pip install -q pillow) && python3 .github/temp/print.py shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "zone-${{ matrix.os }}", path: shots-out }
