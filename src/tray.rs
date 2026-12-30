@@ -71,6 +71,7 @@ fn build_menu() -> (Menu, Vec<MenuItem>) {
     }
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id("live_menu", "Open Live Telemetry Menu…", true, None));
+    #[cfg(target_os = "macos")]
     let _ = menu.append(&MenuItem::with_id("free_ram", "Free Up RAM", true, None));
     let _ = menu.append(&MenuItem::with_id("smart_care", "Run Smart Care…", true, None));
     let _ = menu.append(&MenuItem::with_id("monitor", "System Monitor…", true, None));

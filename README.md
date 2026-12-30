@@ -74,7 +74,7 @@ You need the stable Rust toolchain. On Linux, also install the GTK and xcb devel
 
 ## Status and roadmap
 
-Version 0.1.0 is the first public release. NeatCraft was designed on macOS first. Windows and Linux builds run, but some features rely on macOS: text recognition in captures uses Apple Vision, and Touch ID unlock is macOS only.
+Version 0.1.0 is the first public release. NeatCraft was designed on macOS first. Windows and Linux builds run, but some features rely on macOS: Touch ID unlock, Browser Care, app reset and permissions. Each system gets its own names, shortcuts, folders and scans: all of those words live in [`src/platform.rs`](src/platform.rs), and a test keeps them out of the interface files. Text recognition in captures uses Apple Vision on macOS and Tesseract on Windows and Linux.
 
 Not built yet:
 

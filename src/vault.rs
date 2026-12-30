@@ -404,7 +404,7 @@ pub fn save_envelope(path: &Path, env: &VaultEnvelope) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
     let b64 = B64.encode(key);
-    let st = std::process::Command::new("security")
+    let st = crate::fsutil::command("security")
         .args(["add-generic-password", "-a", "neatcraft-vault", "-s", KEYCHAIN_SERVICE, "-w", &b64, "-U"])
         .status()
         .map_err(|e| e.to_string())?;
@@ -432,7 +432,7 @@ pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
     let b64 = B64.encode(key);
-    let mut ch = std::process::Command::new("secret-tool")
+    let mut ch = crate::fsutil::command("secret-tool")
         .args(["store", "--label=NeatCraft Vault Key", "service", KEYCHAIN_SERVICE, "account", "neatcraft-vault"])
         .stdin(std::process::Stdio::piped())
         .spawn()
@@ -444,7 +444,7 @@ pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
     if ch.wait().map(|s| s.success()).unwrap_or(false) {
         Ok(())
     } else {
-        Err("Could not store key in Linux Secret Service keyring.".into())
+        Err("Could not store the key in your login keyring. Install libsecret-tools and try again.".into())
     }
 }
 
@@ -474,11 +474,11 @@ exit(ok ? 0 : 1)
 "#;
     let sp = std::env::temp_dir().join("neatcraft_touchid.swift");
     let _ = std::fs::write(&sp, swift);
-    let auth = std::process::Command::new("swift").arg(&sp).status().map_err(|e| e.to_string())?;
+    let auth = crate::fsutil::command("swift").arg(&sp).status().map_err(|e| e.to_string())?;
     if !auth.success() {
         return Err("Touch ID / biometric authentication was cancelled.".into());
     }
-    let out = std::process::Command::new("security")
+    let out = crate::fsutil::command("security")
         .args(["find-generic-password", "-a", "neatcraft-vault", "-s", KEYCHAIN_SERVICE, "-w"])
         .output()
         .map_err(|e| e.to_string())?;
@@ -521,8 +521,8 @@ pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
 #[cfg(target_os = "linux")]
 pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
     let b64 = crate::fsutil::run("secret-tool", &["lookup", "service", KEYCHAIN_SERVICE, "account", "neatcraft-vault"])
-        .ok_or_else(|| "No key in Linux Secret Service keyring yet. Unlock once with Master Password + Secret Key.".to_string())?;
-    let bytes = B64.decode(b64.trim()).map_err(|_| "Corrupt Linux keyring key")?;
+        .ok_or_else(|| "No key in your login keyring yet. Unlock once with Master Password + Secret Key.".to_string())?;
+    let bytes = B64.decode(b64.trim()).map_err(|_| "Corrupt login keyring key")?;
     if bytes.len() != 32 {
         return Err("Invalid keyring key length.".into());
     }
@@ -976,7 +976,7 @@ pub fn run_device_health_checks(policy: &GovernancePolicy) -> Vec<DeviceCheck> {
         let fwd = crate::fsutil::run("firewall-cmd", &["--state"]).unwrap_or_default();
         let fw_ok = ufw.to_lowercase().contains("active") || fwd.to_lowercase().contains("running");
         out.push(DeviceCheck {
-            name: "Linux Firewall (UFW / firewalld)".into(),
+            name: "Firewall (UFW / firewalld)".into(),
             passed: fw_ok,
             detail: if fw_ok { "Firewall active".into() } else { "Inactive or requires root to query".into() },
             required_by_policy: policy.require_firewall,

@@ -343,7 +343,7 @@ impl App {
 
     fn vault_setup_screen(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Password Vault").size(26.0).strong());
-        ui.label(RichText::new("Zero-knowledge AES-256-GCM vault encrypted locally on your Mac. Only you hold the keys.").size(12.5).color(text_dim()));
+        ui.label(RichText::new(format!("Zero-knowledge AES-256-GCM vault encrypted locally on your {}. Only you hold the keys.", crate::platform::os().computer())).size(12.5).color(text_dim()));
         ui.add_space(12.0);
         let w = ui.available_width();
         ui.horizontal_top(|ui| {
@@ -368,7 +368,7 @@ impl App {
                         self.vault_ui.setup_secret_key = vault::generate_secret_key();
                     }
                 });
-                ui.checkbox(&mut self.vault_ui.setup_biometric, "Enable Touch ID / macOS Keychain unlock");
+                ui.checkbox(&mut self.vault_ui.setup_biometric, crate::platform::os().device_unlock_option());
                 ui.add_space(8.0);
                 if !self.vault_ui.auth_error.is_empty() {
                     ui.label(RichText::new(&self.vault_ui.auth_error).color(bad()));
@@ -417,8 +417,8 @@ impl App {
             // Option 2: Passwordless Login
             vpanel(ui, |ui| {
                 ui.set_width((w * 0.44 - 38.0).max(260.0));
-                section_title(ui, "Passwordless Login (Touch ID / Device Key)");
-                ui.label(RichText::new("Create a vault protected by a random 256-bit key stored in your Mac's Keychain and unlocked with Touch ID — no master password to type.").size(12.0).color(text_dim()));
+                section_title(ui, &format!("Passwordless Login ({})", crate::platform::os().device_unlock()));
+                ui.label(RichText::new(crate::platform::os().passwordless_blurb()).size(12.0).color(text_dim()));
                 ui.add_space(10.0);
                 if action_button(ui, "Create Passwordless Vault", false).clicked() {
                     let mut data = VaultData::default();
@@ -440,7 +440,7 @@ impl App {
                     self.vault_ui.unlocked = Some(data);
                     self.vault_ui.auth_error.clear();
                     match self.vault_ui.persist_now() {
-                        Ok(()) => self.toast("Passwordless Touch ID vault created!"),
+                        Ok(()) => self.toast("Passwordless vault created!"),
                         Err(e) => self.vault_ui.auth_error = e,
                     }
                 }
@@ -479,11 +479,11 @@ impl App {
                 let is_pwless = env.as_ref().map(|e| e.passwordless).unwrap_or(false);
                 let bio_on = env.as_ref().map(|e| e.biometric_enabled).unwrap_or(false);
                 if bio_on || is_pwless {
-                    if action_button(ui, "Unlock with Touch ID / Biometrics", true).clicked() {
+                    if action_button(ui, &format!("Unlock with {}", crate::platform::os().device_unlock()), true).clicked() {
                         if let Some(e) = env.clone() {
                             match vault::unlock_with_touch_id().and_then(|k| vault::decrypt_vault(&e, &k).map(|d| (k, d))) {
                                 Ok((k, mut d)) => {
-                                    d.log("Unlock", "Unlocked via Touch ID / Keychain");
+                                    d.log("Unlock", format!("Unlocked with {}", crate::platform::os().device_unlock()));
                                     self.vault_ui.salt = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &e.salt_b64).unwrap_or_default();
                                     self.vault_ui.derived_key = Some(k);
                                     self.vault_ui.passwordless = e.passwordless;
@@ -844,7 +844,7 @@ impl App {
                         ui.label(RichText::new("Select an item to view or edit").size(14.0).color(text_dim()));
                         if device_failed {
                             ui.add_space(8.0);
-                            ui.label(RichText::new("Device Trust Gate active: Business vaults are locked until macOS security checks pass in Business & Trust.").color(bad()));
+                            ui.label(RichText::new("Device Trust Gate active: Business vaults are locked until security checks pass in Business & Trust.").color(bad()));
                         }
                     });
                     return;
@@ -993,13 +993,8 @@ impl App {
                         ItemKind::SecureNote { body, attachments } => {
                             ui.label(body);
                             ui.add_space(6.0);
-                            if ui.small_button("Attach Encrypted File (from Desktop)…").clicked() {
-                                if let Some(p) = crate::ui_tool::choose_folder() {
-                                    let _ = p;
-                                }
-                                // Quick native file chooser on macOS
-                                if let Some(fp) = fsutil::osascript("POSIX path of (choose file with prompt \"Choose a file to encrypt inside NeatCraft Vault\")").ok() {
-                                    let path = std::path::PathBuf::from(fp.trim());
+                            if ui.small_button("Attach Encrypted File…").clicked() {
+                                if let Some(path) = crate::ui_tool::choose_file("Choose a file to encrypt inside NeatCraft Vault") {
                                     if let Ok(bytes) = std::fs::read(&path) {
                                         if bytes.len() <= 5 * 1024 * 1024 {
                                             let att = EncryptedAttachment {
@@ -1029,7 +1024,7 @@ impl App {
                                     ui.label(format!("📎 {} ({})", att.filename, human_bytes(att.size)));
                                     if ui.small_button("Decrypt to Desktop").clicked() {
                                         if let Ok(raw) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &att.data_b64) {
-                                            let dst = fsutil::hp(&format!("Desktop/{}", att.filename));
+                                            let dst = crate::platform::desktop_dir().join(&att.filename);
                                             if std::fs::write(&dst, raw).is_ok() {
                                                 self.toast(format!("Decrypted to {}", fsutil::display_path(&dst)));
                                             }
@@ -1224,7 +1219,7 @@ impl App {
                         ui.vertical(|ui| {
                             ui.label(format!("Compromised: {} · Weak: {} · Reused: {}", sum.compromised, sum.weak, sum.reused));
                             ui.label(format!("Missing 2FA: {} · Stale: {} · Phishing URLs: {}", sum.missing_2fa, sum.stale, sum.phishing));
-                            ui.label(RichText::new("Zero-knowledge HIBP k-Anonymity: only the first 5 SHA-1 characters leave your Mac.").size(11.0).color(text_faint()));
+                            ui.label(RichText::new(format!("Zero-knowledge HIBP k-Anonymity: only the first 5 SHA-1 characters leave your {}.", crate::platform::os().computer())).size(11.0).color(text_faint()));
                         });
                     });
                     ui.add_space(6.0);
@@ -1381,7 +1376,7 @@ impl App {
             vpanel(ui, |ui| {
                 ui.set_width(w - 28.0);
                 section_title(ui, "Zero-Knowledge Sync Folder (Cross-Device & Family Sync)");
-                ui.label(RichText::new("Choose any synced folder (iCloud Drive, Dropbox, OneDrive, or Syncthing). NeatCraft writes ONLY your AES-256-GCM encrypted .ncvault file there.").size(12.0).color(text_dim()));
+                ui.label(RichText::new(format!("Choose any synced folder ({}). NeatCraft writes ONLY your AES-256-GCM encrypted .ncvault file there.", crate::platform::os().cloud_folders())).size(12.0).color(text_dim()));
                 ui.horizontal(|ui| {
                     let cur = if data.sync_folder.is_empty() { "Not configured".into() } else { fsutil::display_path(std::path::Path::new(&data.sync_folder)) };
                     ui.label(RichText::new(format!("Sync folder: {cur}")).strong());
@@ -1399,7 +1394,7 @@ impl App {
                     if ui.button("Export Encrypted Backup (.ncvault)").clicked() {
                         if let (Some(d), Some(k)) = (self.vault_ui.unlocked.as_ref(), self.vault_ui.derived_key.as_ref()) {
                             if let Ok(env) = vault::encrypt_vault(d, k, &self.vault_ui.salt, self.vault_ui.passwordless, self.vault_ui.biometric_enabled, self.vault_ui.travel_mode) {
-                                let dst = fsutil::hp("Desktop/NeatCraft-Vault-Backup.ncvault");
+                                let dst = crate::platform::desktop_dir().join("NeatCraft-Vault-Backup.ncvault");
                                 if vault::save_envelope(&dst, &env).is_ok() {
                                     self.toast(format!("Saved encrypted backup to {}", fsutil::display_path(&dst)));
                                 }
@@ -1414,7 +1409,7 @@ impl App {
             ui.add_space(10.0);
             vpanel(ui, |ui| {
                 ui.set_width(w - 28.0);
-                section_title(ui, "Import & Export (1Password / Dashlane / Chrome / Safari CSV)");
+                section_title(ui, &format!("Import & Export ({})", crate::platform::os().csv_sources()));
                 ui.label(RichText::new("Paste CSV rows (header: title,url,username,password,totp,notes) to import logins directly into your encrypted vault:").size(12.0).color(text_dim()));
                 ui.add(egui::TextEdit::multiline(&mut self.vault_ui.csv_paste).desired_rows(4).desired_width(w - 56.0));
                 ui.horizontal(|ui| {
@@ -1431,7 +1426,7 @@ impl App {
                     }
                     if ui.button("Export Logins CSV to Desktop").clicked() {
                         let csv = vault::export_csv_logins(&data.items);
-                        let dst = fsutil::hp("Desktop/NeatCraft-Vault-Export.csv");
+                        let dst = crate::platform::desktop_dir().join("NeatCraft-Vault-Export.csv");
                         if std::fs::write(&dst, csv).is_ok() {
                             if let Some(d) = &mut self.vault_ui.unlocked {
                                 d.log("Export CSV", "Exported plaintext CSV to Desktop");
@@ -1462,9 +1457,11 @@ impl App {
                         changed |= ui.add(egui::Slider::new(&mut pol.auto_lock_mins, 1..=60).text("Auto-lock (mins)")).changed();
                         changed |= ui.add(egui::Slider::new(&mut pol.clipboard_clear_secs, 10..=120).text("Clipboard clear (secs)")).changed();
                         changed |= ui.checkbox(&mut pol.require_2fa, "Require 2FA TOTP on logins").changed();
-                        changed |= ui.checkbox(&mut pol.require_filevault, "Require FileVault disk encryption").changed();
-                        changed |= ui.checkbox(&mut pol.require_firewall, "Require macOS Firewall").changed();
-                        changed |= ui.checkbox(&mut pol.require_gatekeeper, "Require Gatekeeper").changed();
+                        changed |= ui.checkbox(&mut pol.require_filevault, crate::platform::os().policy_encryption()).changed();
+                        changed |= ui.checkbox(&mut pol.require_firewall, crate::platform::os().policy_firewall()).changed();
+                        if let Some(label) = crate::platform::os().policy_app_check() {
+                            changed |= ui.checkbox(&mut pol.require_gatekeeper, label).changed();
+                        }
                         changed |= ui.checkbox(&mut pol.enforce_device_trust, "Enforce Device Trust Gate (locks Business vaults if unhealthy)").changed();
                     }
                     if changed {
@@ -1483,7 +1480,7 @@ impl App {
                     ui.horizontal(|ui| {
                         section_title(ui, "Device Health Trust Checks");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Re-check Mac").clicked() {
+                            if ui.small_button("Check Again").clicked() {
                                 if let Some(d) = &self.vault_ui.unlocked {
                                     self.vault_ui.device_checks = vault::run_device_health_checks(&d.policy);
                                 }

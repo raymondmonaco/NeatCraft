@@ -81,6 +81,10 @@ pub enum MonTab {
 }
 
 impl MonTab {
+    /// The tabs this system has something to show for.
+    pub fn available() -> impl Iterator<Item = MonTab> {
+        MonTab::ALL.into_iter().filter(|t| *t != MonTab::MenuBar || crate::platform::os().has_bar())
+    }
     pub const ALL: [MonTab; 13] = [
         MonTab::Overview,
         MonTab::Cpu,
@@ -110,7 +114,7 @@ impl MonTab {
             MonTab::Astronomy => "Stargazing",
             MonTab::Time => "Date & Time",
             MonTab::Rules => "Rules",
-            MonTab::MenuBar => "Menu Bar",
+            MonTab::MenuBar => crate::platform::os().bar_title(),
         }
     }
 }
@@ -349,8 +353,8 @@ impl App {
         }
         if let Some(rest) = k.strip_prefix("monitor:") {
             self.page = Page::Tool(ToolId::Monitor);
-            if let Some(t) = MonTab::ALL.iter().find(|t| t.name().to_lowercase().replace(' ', "").starts_with(&rest.replace(' ', ""))) {
-                self.mon_tab = *t;
+            if let Some(t) = MonTab::available().find(|t| t.name().to_lowercase().replace(' ', "").starts_with(&rest.replace(' ', "")) || (*t == MonTab::MenuBar && rest == "menubar")) {
+                self.mon_tab = t;
             }
             return;
         }
@@ -620,7 +624,7 @@ impl App {
         if s.smart_care_reminder {
             let due = self.p.last_smart_care.map(|t| now - t > s.smart_care_reminder_days as i64 * 86400).unwrap_or(self.p.stats.first_use.is_some());
             if due && now - last_rem > s.smart_care_reminder_days as i64 * 86400 {
-                self.p.push(NoticeKind::Reminder, "Time for Smart Care", "It's been a while since your last checkup. One click clears junk, checks for threats and tunes your Mac.", Some("smartcare"));
+                self.p.push(NoticeKind::Reminder, "Time for Smart Care", &format!("It's been a while since your last checkup. One click clears junk, checks for threats and tunes your {}.", crate::platform::os().computer()), Some("smartcare"));
                 self.p.last_task_run.insert("smartcare_reminder".into(), now);
                 self.dirty = true;
             }
@@ -1088,7 +1092,9 @@ impl App {
         ui.add_space(2.0);
         nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
-        nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
+        if crate::platform::os().has_tool(ToolId::Browser) {
+            nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
+        }
         nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::Tasks), ToolId::Tasks.name(), ToolId::Tasks.glyph(), 0, None);

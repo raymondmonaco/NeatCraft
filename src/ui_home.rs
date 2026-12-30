@@ -110,7 +110,7 @@ impl App {
             Module::Protection => {
                 let n: usize = tools.iter().filter_map(|t| out(*t)).map(|o| o.groups.iter().filter(|g| g.name == "Threats").map(|g| g.items.len()).sum::<usize>()).sum();
                 if n == 0 {
-                    ("No threats".into(), "found on your Mac".into(), false)
+                    ("No threats".into(), format!("found on your {}", crate::platform::os().computer()), false)
                 } else {
                     (format!("{n} threats"), "to remove".into(), true)
                 }
@@ -118,7 +118,7 @@ impl App {
             Module::Performance => {
                 let tasks = out(ToolId::Maintenance).map(|o| o.selected_count()).unwrap_or(0);
                 let login = out(ToolId::LoginItems).map(|o| o.count()).unwrap_or(0);
-                (format!("{tasks} tasks"), format!("to run · {login} login items to review"), tasks > 0)
+                (format!("{tasks} tasks"), format!("to run · {login} startup items to review"), tasks > 0)
             }
             Module::Applications => {
                 let n = out(ToolId::Updater).map(|o| o.count()).unwrap_or(0);
@@ -227,7 +227,7 @@ impl App {
                         lui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("Smart Care").size(12.0).color(pal.text_dim));
-                                ui.label(RichText::new("One-Click Mac Checkup").size(18.0).strong().color(pal.text));
+                                ui.label(RichText::new(format!("One-Click {} Checkup", crate::platform::os().computer_title())).size(18.0).strong().color(pal.text));
                             });
                             ui.add_space(18.0);
                             ui.vertical(|ui| {
@@ -284,7 +284,7 @@ impl App {
                         rui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(col_w - 6.0);
-                                ui.label(RichText::new("Startup Disk").size(11.5).color(pal.text_faint));
+                                ui.label(RichText::new(crate::platform::os().startup_disk()).size(11.5).color(pal.text_faint));
                                 ui.label(RichText::new(format!("{free_disk} free")).size(13.5).strong().color(pal.text));
                                 ui.label(RichText::new(format!("of {total_disk}")).size(11.0).color(pal.text_dim));
                             });
@@ -351,7 +351,7 @@ impl App {
                             "spacelens",
                             "STORAGE & CLEANUP",
                             "Space Lens & System Junk",
-                            "Build an interactive drive map and safely wipe outdated caches, logs, and trash bins.",
+                            "Build an interactive drive map and safely wipe outdated caches, logs, and deleted files.",
                             "Open Space Lens ›",
                         )
                         .clicked()
@@ -364,7 +364,7 @@ impl App {
                             "protection",
                             "PROTECTION & PRIVACY",
                             "Malware & Privacy Shield",
-                            "Run Quick, Normal, or Deep threat scans, clear browser traces, and audit app permissions.",
+                            if crate::platform::os().has_tool(ToolId::Permissions) { "Run Quick, Normal, or Deep threat scans, clear browser traces, and audit app permissions." } else { "Run Quick, Normal, or Deep threat scans, clear browser traces, and review network connections." },
                             "Open Protection ›",
                         )
                         .clicked()
@@ -377,7 +377,7 @@ impl App {
                             "screen",
                             "HARDWARE CARE",
                             "Screen Cleaning Mode",
-                            "Lock your keyboard and trackpad for 2 minutes with a dark smudge-finder overlay.",
+                            "Lock your keyboard and pointer for 2 minutes with a dark smudge-finder overlay.",
                             "Start 2-Minute Lock ›",
                         )
                         .clicked()
@@ -411,7 +411,7 @@ impl App {
                 hero_orb(ui.painter(), r.center(), 70.0, t, "smart", time * 2.0);
                 ring_gauge(ui.painter(), r.center(), 92.0, 4.0, frac, pal.accent);
                 ui.add_space(8.0);
-                centered_title(ui, if phase == Phase::Scanning { "Checking your Mac…" } else { "Running your tasks…" }, &format!("{:.0}%", frac * 100.0));
+                centered_title(ui, &if phase == Phase::Scanning { format!("Checking your {}…", crate::platform::os().computer()) } else { "Running your tasks…".to_string() }, &format!("{:.0}%", frac * 100.0));
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
                     vpanel(ui, |ui| {
@@ -688,7 +688,7 @@ impl App {
         let q = self.tool_search.to_lowercase();
         let matches = |t: &ToolId| q.is_empty() || t.name().to_lowercase().contains(&q) || t.blurb().to_lowercase().contains(&q);
         let favs: Vec<ToolId> = self.p.favorites.iter().filter_map(|k| ToolId::from_key(k)).filter(|t| matches(t)).collect();
-        let others: Vec<ToolId> = ToolId::ALL.iter().copied().filter(|t| !favs.contains(t) && matches(t)).collect();
+        let others: Vec<ToolId> = ToolId::available().filter(|t| !favs.contains(t) && matches(t)).collect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if !favs.is_empty() {
                 section_title(ui, "Favorites");

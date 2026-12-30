@@ -211,7 +211,7 @@ impl App {
                     let q = self.win_mgr.search.to_lowercase();
                     let wins = self.win_mgr.windows.clone();
                     if wins.is_empty() {
-                        ui.label(RichText::new("Click Refresh Windows to list all open windows (requires Accessibility access in macOS Settings).").size(12.0).color(text_faint()));
+                        ui.label(RichText::new(crate::platform::os().window_list_hint()).size(12.0).color(text_faint()));
                     }
                     for win in wins.iter().filter(|w| q.is_empty() || w.app.to_lowercase().contains(&q) || w.title.to_lowercase().contains(&q)) {
                         let key = (win.app.clone(), win.win_index);
@@ -405,7 +405,7 @@ impl App {
                 }
                 if ui.small_button("OCR / QR").clicked() {
                     if let Some(im) = &self.capture.img {
-                        self.capture.status = "Running Apple Vision OCR & QR reader…".into();
+                        self.capture.status = format!("Reading text with {}…", crate::platform::os().ocr_engine());
                         self.capture.pending_ocr = Some(capture_studio::spawn_vision_ocr(im.clone()));
                     } else {
                         self.toast("Capture or open an image first.");
@@ -630,7 +630,7 @@ impl App {
                             ui.set_width(side_w - 28.0);
                             section_title(ui, "OCR & QR Output");
                             if self.capture.ocr_output.is_empty() {
-                                ui.label(RichText::new("Click OCR / QR above to extract text or decode QR codes using Apple Vision.").size(11.5).color(text_faint()));
+                                ui.label(RichText::new(if crate::platform::os() == crate::platform::Os::Mac { "Click OCR / QR above to extract text or decode QR codes using Apple Vision." } else { "Click OCR above to extract text using Tesseract." }).size(11.5).color(text_faint()));
                             } else {
                                 ui.add(egui::TextEdit::multiline(&mut self.capture.ocr_output).desired_rows(4).desired_width(side_w - 38.0));
                                 if ui.small_button("Copy Extracted Text").clicked() {
@@ -855,7 +855,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new("Dev & Packages").size(26.0).strong());
-                ui.label(RichText::new("Manage Homebrew formulae & casks, developer caches (Xcode, Rust, Node, Python), App Slimming, and macOS PKG receipts.").size(12.5).color(text_dim()));
+                ui.label(RichText::new(crate::platform::os().dev_blurb()).size(12.5).color(text_dim()));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, if snap.scanning { "Scanning…" } else { "Rescan" }, true).clicked() && !snap.scanning {
@@ -879,11 +879,16 @@ impl App {
         ui.horizontal(|ui| {
             let tabs = [
                 format!("Dev Caches ({})", snap.dev_caches.len()),
-                format!("Homebrew ({})", snap.brew_pkgs.len()),
+                format!("{} ({})", dev_pkg::BREW, snap.brew_pkgs.len()),
                 format!("App Slimming ({})", snap.slim_apps.len()),
-                format!("PKG Receipts ({})", snap.pkg_receipts.len()),
+                format!("{} ({})", crate::platform::os().packages_tab(), snap.pkg_receipts.len()),
             ];
+            let mac = crate::platform::os() == crate::platform::Os::Mac;
             for (i, t) in tabs.iter().enumerate() {
+                // Homebrew also runs on Linux, so show it wherever it's installed
+                if (i == 1 && !mac && !snap.brew_available) || (i == 2 && !mac) {
+                    continue;
+                }
                 if ui.selectable_label(self.dev_pkg.tab == i, t).clicked() {
                     self.dev_pkg.tab = i;
                 }
@@ -912,10 +917,10 @@ impl App {
                                 ui.label(RichText::new(&c.label).strong());
                                 ui.label(RichText::new(fsutil::display_path(&c.path)).size(11.5).color(text_faint()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("Move to Trash").clicked() {
+                                    if ui.small_button(format!("Move to {}", crate::platform::os().trash())).clicked() {
                                         match dev_pkg::trash_dev_cache(&c.path) {
                                             Ok(()) => {
-                                                self.toast(format!("Moved {} to Trash.", c.label));
+                                                self.toast(format!("Moved {} to the {}.", c.label, crate::platform::os().trash()));
                                                 dev_pkg::spawn_scan(self.dev_pkg.data.clone());
                                             }
                                             Err(e) => self.toast(e),
@@ -930,9 +935,9 @@ impl App {
                         }
                     }
                     1 => {
-                        section_title(ui, "Homebrew Formulae & Casks");
+                        section_title(ui, &format!("{} Formulae & Casks", dev_pkg::BREW));
                         if !snap.brew_available {
-                            ui.label(RichText::new("Homebrew was not detected on this Mac.").color(text_dim()));
+                            ui.label(RichText::new(format!("{} was not detected on this {}.", dev_pkg::BREW, crate::platform::os().computer())).color(text_dim()));
                         }
                         for p in snap.brew_pkgs.iter().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q)) {
                             ui.horizontal(|ui| {
@@ -966,7 +971,7 @@ impl App {
                         }
                     }
                     _ => {
-                        section_title(ui, "Installed Third-Party PKG Receipts");
+                        section_title(ui, crate::platform::os().packages_title());
                         for rec in snap.pkg_receipts.iter().filter(|r| q.is_empty() || r.to_lowercase().contains(&q)) {
                             ui.label(RichText::new(rec).size(12.0).color(text_dim()));
                         }
@@ -999,7 +1004,7 @@ impl App {
             ui.horizontal(|ui| {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.tasks_ui.quick_input)
-                        .hint_text("Quick add: e.g. \"Clean Downloads every friday p1 #Mac @maintenance\" (press Enter)")
+                        .hint_text("Quick add: e.g. \"Clean Downloads every friday p1 #Home @maintenance\" (press Enter)")
                         .desired_width((ui.available_width() - 105.0).max(240.0)),
                 );
                 let submit = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || action_button(ui, "Add Task", true).clicked();
@@ -1022,7 +1027,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.tasks_ui.search_query).hint_text("Filter: p1 #Mac @label…").desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut self.tasks_ui.search_query).hint_text("Filter: p1 #Home @label…").desired_width(210.0));
             });
         });
         ui.add_space(6.0);
@@ -1225,7 +1230,7 @@ impl App {
         });
         for p in dropped {
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-            if ext == "app" {
+            if ext == "app" && crate::platform::os() == crate::platform::Os::Mac {
                 self.page = Page::Tool(crate::tools::ToolId::Uninstaller);
                 self.start_scan(crate::tools::ToolId::Uninstaller, false);
                 let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

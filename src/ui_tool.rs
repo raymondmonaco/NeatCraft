@@ -168,7 +168,7 @@ pub fn results_list(ui: &mut egui::Ui, v: &mut ToolView, _t: Tint) {
                         let r2 = ui.interact(rr, ui.id().with(("reveal", idx[k])), Sense::click());
                         ui.painter().circle_stroke(rr.center(), 7.0, Stroke::new(1.3_f32, if r2.hovered() { text() } else { text_faint() }));
                         ui.painter().line_segment([rr.center() + vec2(5.0, 5.0), rr.center() + vec2(9.0, 9.0)], Stroke::new(1.3_f32, if r2.hovered() { text() } else { text_faint() }));
-                        if r2.on_hover_text("Show in Finder").clicked() {
+                        if r2.on_hover_text(crate::platform::os().reveal()).clicked() {
                             fsutil::reveal(&path);
                         } else if resp.clicked() {
                             it.selected = !it.selected;
@@ -338,7 +338,7 @@ impl App {
                                 ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(2.0_f32, t.tint().a), StrokeKind::Inside);
                             }
                             ui.painter().text(rect.left_top() + vec2(14.0, 18.0), Align2::LEFT_CENTER, format!("{name} scan"), FontId::proportional(14.5), text());
-                            let g = ui.painter().layout(crate::malware::MODE_BLURBS[i].to_string(), FontId::proportional(11.5), text_dim(), 166.0);
+                            let g = ui.painter().layout(crate::malware::mode_blurb(i).to_string(), FontId::proportional(11.5), text_dim(), 166.0);
                             ui.painter().galley(rect.left_top() + vec2(14.0, 34.0), g, text_dim());
                             if resp.clicked() {
                                 self.p.settings.malware_mode = i as u8;
@@ -350,7 +350,7 @@ impl App {
             }
             ToolId::LargeOld | ToolId::Duplicates => {
                 ui.vertical_centered(|ui| {
-                    let root = if self.p.settings.large_file_root.is_empty() { "your Home folder".to_string() } else { fsutil::display_path(std::path::Path::new(&self.p.settings.large_file_root)) };
+                    let root = if self.p.settings.large_file_root.is_empty() { crate::platform::os().home_folder().to_string() } else { fsutil::display_path(std::path::Path::new(&self.p.settings.large_file_root)) };
                     ui.horizontal(|ui| {
                         ui.add_space(ui.available_width() / 2.0 - 170.0);
                         ui.label(RichText::new(format!("Looking in {root}")).color(text_dim()));
@@ -490,7 +490,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.add_space(30.0);
                 ui.label(RichText::new("Free Up RAM").size(30.0).strong());
-                ui.label(RichText::new("Fills spare memory for a moment so macOS lets go of cached data, then hands it back to your apps.").color(text_dim()));
+                ui.label(RichText::new("Fills spare memory for a moment so the system lets go of cached data, then hands it back to your apps.").color(text_dim()));
                 ui.add_space(10.0);
                 for (name, v, c) in [
                     ("App memory", s.mem_app, Color32::from_rgb(120, 170, 255)),
@@ -547,11 +547,30 @@ pub fn choose_folder() -> Option<String> {
         &[
             "-NoProfile",
             "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if ($f.ShowDialog() -eq 'OK') { $f.SelectedPath }",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if ($f.ShowDialog() -eq 'OK') { $f.SelectedPath }",
         ],
     )?;
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let s = fsutil::run("zenity", &["--file-selection", "--directory", "--title=Choose a folder for NeatCraft to look in"])?;
+    let s = fsutil::run("zenity", &["--file-selection", "--directory", "--title=Choose a folder for NeatCraft to look in"]).or_else(|| fsutil::run("kdialog", &["--getexistingdirectory", "."]))?;
     let s = s.trim().trim_end_matches('/').trim_end_matches('\\').to_string();
     (!s.is_empty()).then_some(s)
+}
+
+/// Asks the OS for one file (standard picker).
+pub fn choose_file(prompt: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    let s = fsutil::osascript(&format!("POSIX path of (choose file with prompt \"{prompt}\")")).ok()?;
+    #[cfg(target_os = "windows")]
+    let s = fsutil::run(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-Command",
+            &format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Title = '{prompt}'; if ($f.ShowDialog() -eq 'OK') {{ $f.FileName }}"),
+        ],
+    )?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let s = fsutil::run("zenity", &["--file-selection", &format!("--title={prompt}")]).or_else(|| fsutil::run("kdialog", &["--getopenfilename", "."]))?;
+    let s = s.trim_end_matches(['\r', '\n']);
+    (!s.is_empty()).then(|| s.into())
 }

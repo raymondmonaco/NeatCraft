@@ -216,11 +216,11 @@ pub fn spawn_inspect_pid(shared: SharedNetAudit, pid: u32, name: String) {
                     det.parent_info = format!("PPID {pp}");
                 }
             }
-            det.code_signature = "Linux ELF binary (hash verified via SHA-256)".into();
+            det.code_signature = "Programs here aren't signed. Compare the SHA-256 below instead.".into();
         }
         #[cfg(target_os = "macos")]
         if !det.exe_path.is_empty() && PathBuf::from(&det.exe_path).exists() {
-            if let Ok(out) = std::process::Command::new("codesign").args(["-dv", "--verbose=2", &det.exe_path]).output() {
+            if let Ok(out) = crate::fsutil::command("codesign").args(["-dv", "--verbose=2", &det.exe_path]).output() {
                 let txt = String::from_utf8_lossy(&out.stderr);
                 let mut auths = Vec::new();
                 let mut ident = String::new();

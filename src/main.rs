@@ -1,4 +1,7 @@
-//! NeatCraft: a Mac care, cleanup and system-monitoring app.
+//! NeatCraft: a care, cleanup and system-monitoring app for macOS, Windows and Linux.
+
+// Without this, Windows opens a console window next to the app.
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod apps;
@@ -9,9 +12,12 @@ mod fsutil;
 mod malware;
 mod monitor;
 mod net_audit;
+mod platform;
 mod reports;
 mod scan;
 mod scan2;
+mod scan_linux;
+mod scan_windows;
 mod sensors;
 mod spacelens;
 mod state;
@@ -36,10 +42,31 @@ mod windows_mgr;
 
 use std::path::PathBuf;
 
+/// Lets `--help`, `--cmd` and `--secret` print to the terminal they were started from. A
+/// redirected output is already connected and is left alone.
+#[cfg(target_os = "windows")]
+fn use_callers_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(which: u32) -> isize;
+        fn AttachConsole(pid: u32) -> i32;
+    }
+    const STD_OUTPUT: u32 = -11i32 as u32;
+    const PARENT: u32 = u32::MAX;
+    unsafe {
+        if matches!(GetStdHandle(STD_OUTPUT), 0 | -1) {
+            AttachConsole(PARENT);
+        }
+    }
+}
+
 #[allow(deprecated)]
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "windows")]
+    use_callers_console();
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut shot: Option<PathBuf> = None;
+    let mut preview_os: Option<String> = None;
     let mut page: Option<String> = None;
     let mut theme_override: Option<String> = None;
     let mut menu_override: Option<String> = None;
@@ -52,6 +79,7 @@ fn main() -> eframe::Result<()> {
             "--page" => page = args.next(),
             "--theme" => theme_override = args.next(),
             "--menu" => menu_override = args.next(),
+            "--preview-os" => preview_os = args.next(),
             "--cmd" => cmd_arg = args.next(),
             "--secret" => secret_ref = args.next(),
             "--help" | "-h" => {
@@ -65,7 +93,7 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
-    // Developer CLI secret injection: resolves nc://Vault/Item/field using Touch ID / Keychain!
+    // Developer CLI secret injection: resolves nc://Vault/Item/field using the device key.
     if let Some(sref) = secret_ref {
         match vault::read_envelope(&vault::vault_path())
             .and_then(|env| vault::unlock_with_touch_id().and_then(|k| vault::decrypt_vault(&env, &k)))
@@ -123,6 +151,10 @@ fn main() -> eframe::Result<()> {
         }
     }
     let screenshot = shot.is_some();
+    // only for pictures, so the app never runs another system's scans
+    if let (true, Some(name)) = (screenshot, &preview_os) {
+        platform::preview_as(name);
+    }
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("NeatCraft")
         .with_inner_size([1240.0, 800.0])
