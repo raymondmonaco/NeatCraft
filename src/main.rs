@@ -72,6 +72,24 @@ fn use_callers_console() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn say_it_cannot_open(e: &eframe::Error) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(owner: isize, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let text = wide(&format!(
+        "NeatCraft couldn't open its window. It needs a graphics driver with OpenGL 2.0 or newer.\n\n\
+         Installing the newest driver for your graphics card usually fixes this. Virtual machines and some remote desktops don't have one.\n\nDetails: {e}"
+    ));
+    let title = wide("NeatCraft");
+    const ERROR_ICON: u32 = 0x10;
+    unsafe {
+        MessageBoxW(0, text.as_ptr(), title.as_ptr(), ERROR_ICON);
+    }
+}
+
 #[allow(deprecated)]
 fn main() -> eframe::Result<()> {
     #[cfg(target_os = "windows")]
@@ -189,6 +207,13 @@ fn main() -> eframe::Result<()> {
             b.with_activate_ignoring_other_apps(!screenshot);
         }));
     }
-    options.run_and_return = false;
-    eframe::run_native("NeatCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, shot, page, theme_override, menu_override)))))
+    // On Windows a missing graphics driver ends the app before its window shows. Returning is what
+    // lets us hear about it; otherwise eframe quits without a word.
+    options.run_and_return = cfg!(target_os = "windows");
+    let result = eframe::run_native("NeatCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, shot, page, theme_override, menu_override)))));
+    #[cfg(target_os = "windows")]
+    if let (Err(e), false) = (&result, screenshot) {
+        say_it_cannot_open(e);
+    }
+    result
 }

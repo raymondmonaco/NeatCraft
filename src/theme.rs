@@ -248,6 +248,8 @@ pub fn init_fonts(ctx: &egui::Context) {
 
 pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     DARK_MODE.store(dark, Ordering::Relaxed);
+    // Otherwise egui follows the system's light or dark mode and swaps in its own colors
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     let p = pal();
     let mut style = (*ctx.style()).clone();
     style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
@@ -1026,4 +1028,22 @@ pub fn hero_orb(painter: &egui::Painter, center: Pos2, radius: f32, t: Tint, kin
 pub fn page_background(painter: &egui::Painter, rect: Rect, _t: Tint) {
     let p = pal();
     quad_gradient(painter, rect, p.bg_tl, p.bg_tr, p.bg_bl, p.bg_br);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chosen_theme_wins_over_the_system() {
+        for (dark, system) in [(true, egui::Theme::Light), (false, egui::Theme::Dark)] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                assert_eq!(ctx.style().visuals.dark_mode, dark);
+                assert_eq!(ctx.style().visuals.override_text_color, Some(if dark { DARK.text } else { LIGHT.text }));
+            });
+        }
+    }
 }
