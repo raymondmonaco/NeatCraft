@@ -564,9 +564,7 @@ impl Persisted {
             .or_else(|_| std::fs::read_to_string(&legacy_neatly))
             .or_else(|_| std::fs::read_to_string(&legacy_spruce))
             .ok();
-        let mut p: Persisted = raw
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut p: Persisted = raw.map(|s| read_or_set_aside(&s, &primary)).unwrap_or_default();
         p.settings.fit_this_system();
         for n in &mut p.notices {
             if n.title == "Welcome to Spruce" || n.title == "Welcome to Neatly" {
@@ -631,14 +629,8 @@ impl Persisted {
 
     pub fn save(&self) {
         let path = Self::path();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(tmp, path);
-            }
+            let _ = crate::fsutil::write_atomic(&path, s.as_bytes());
         }
     }
 
@@ -729,5 +721,30 @@ impl Persisted {
         if self.battery_history.len() > 365 {
             self.battery_history.remove(0);
         }
+    }
+}
+/// Reads saved data. If it can't be read, a copy is set aside first, because the next save would
+/// otherwise replace someone's tasks, places and settings with an empty file.
+fn read_or_set_aside(raw: &str, path: &std::path::Path) -> Persisted {
+    serde_json::from_str(raw).unwrap_or_else(|e| {
+        let copy = path.with_extension(format!("unreadable-{}.json", crate::fsutil::now_secs()));
+        eprintln!("neatcraft: couldn't read {}: {e}. Kept a copy as {}", path.display(), copy.display());
+        let _ = crate::fsutil::write_atomic(&copy, raw.as_bytes());
+        Persisted::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_data_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("neatcraft-state-{}", std::process::id()));
+        read_or_set_aside("{\"tasks\": oops", &dir.join("state.json"));
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{\"tasks\": oops");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

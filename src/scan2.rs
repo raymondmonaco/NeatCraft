@@ -113,27 +113,29 @@ pub fn scan_ai(job: &Shared) -> ScanOutput {
 
 // ---------------------------------------------------------------- Login items
 
+/// Reads "name<tab>path" lines. A path that isn't a full one is unknown, not missing.
+fn parse_login_items(s: &str) -> Vec<(String, String)> {
+    s.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(n, _)| !n.is_empty())
+        .map(|(n, p)| (n.to_string(), if p.starts_with('/') { p.to_string() } else { String::new() }))
+        .collect()
+}
+
 pub fn scan_login_items(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
     set(job, 0.2, "Asking macOS for your login items…");
     let mut g = Group::new("Login Items", "Apps that open when you log in. Removing one stops it from opening automatically.");
-    let script = "tell application \"System Events\" to get the {name, path} of every login item";
+    // One line each, since names and paths can hold commas
+    let script = "set r to \"\"\ntell application \"System Events\"\nrepeat with i in login items\nset p to \"\"\ntry\nset p to path of i as text\nend try\nset r to r & (name of i) & tab & p & linefeed\nend repeat\nend tell\nreturn r";
     if let Ok(s) = fsutil::osascript(script) {
-        // output: "Name1, Name2, /path1, /path2"
-        let parts: Vec<String> = s.trim().split(", ").map(|x| x.to_string()).collect();
-        let half = parts.len() / 2;
-        for i in 0..half {
-            let name = parts[i].clone();
-            let path = parts.get(i + half).cloned().unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
+        for (name, path) in parse_login_items(&s) {
             let mut it = Item::task(
                 &name,
                 &display_path(Path::new(&path)),
                 Action::AppleScript(format!(
                     "tell application \"System Events\" to delete login item \"{}\"",
-                    name.replace('"', "\\\"")
+                    fsutil::applescript_escape(&name)
                 )),
                 false,
                 "",
@@ -155,7 +157,7 @@ pub fn scan_login_items(job: &Shared) -> ScanOutput {
         let label = launch_label(&p).unwrap_or_else(|| p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
         let prog = launch_program(&p).unwrap_or_default();
         let uid = fsutil::run("id", &["-u"]).unwrap_or_default().trim().to_string();
-        let cmd = format!("launchctl bootout gui/{uid} '{}' 2>/dev/null; mv '{}' ~/.Trash/", shq(&p), shq(&p));
+        let cmd = format!("launchctl bootout gui/{uid} '{}' 2>/dev/null; {}", shq(&p), fsutil::sh_to_trash(&p));
         let mut it = Item::task(&label, &display_path(Path::new(&prog)), Action::Shell(cmd), false, "");
         it.path = Some(p.clone());
         if prog.starts_with('/') && !Path::new(&prog).exists() {
@@ -193,7 +195,7 @@ pub fn scan_background(job: &Shared) -> ScanOutput {
             }
             let prog = launch_program(&p).unwrap_or_default();
             let domain = if dir.starts_with("/Library/LaunchDaemons") { "system".to_string() } else { format!("gui/{uid}") };
-            let base = format!("launchctl bootout {domain} '{}' 2>/dev/null; mv '{}' /tmp/ 2>/dev/null || rm -f '{}'", shq(&p), shq(&p), shq(&p));
+            let base = format!("launchctl bootout {domain} '{}' 2>/dev/null; {}", shq(&p), fsutil::sh_to_trash(&p));
             let action = if *admin { Action::Admin(base) } else { Action::Shell(base) };
             let mut it = Item::task(&label, &display_path(Path::new(&prog)), action, false, "");
             it.path = Some(p.clone());
@@ -549,7 +551,7 @@ pub fn scan_permissions(job: &Shared) -> ScanOutput {
             let it = Item::task(
                 &name,
                 &format!("{} · {}", if *allowed { "Allowed" } else { "Denied" }, client),
-                Action::Shell(format!("tccutil reset {short} {client}")),
+                Action::Shell(format!("tccutil reset {short} {}", fsutil::sh_quote(client))),
                 false,
                 "",
             );
@@ -603,4 +605,18 @@ pub fn scan_installers(job: &Shared) -> ScanOutput {
     }
     out.examined = out.count() as u64;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_items_with_commas_keep_their_own_path() {
+        let v = parse_login_items("Notes, Inc\t/Applications/Notes, Inc.app\nMail\t/Applications/Mail.app\nOld\tmissing value\n\n");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], ("Notes, Inc".into(), "/Applications/Notes, Inc.app".into()));
+        assert_eq!(v[1].1, "/Applications/Mail.app");
+        assert_eq!(v[2].1, "");
+    }
 }
