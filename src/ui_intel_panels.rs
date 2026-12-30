@@ -668,6 +668,8 @@ impl Extras {
         }
         let top = self.wind_level.top_speed();
         for d in &mut self.dots {
+            // With reduced motion each streak is drawn out once and then holds still
+            let dt = if !reduce_motion() { dt } else if d.trail.len() < 12 { 0.07 } else { 0.0 };
             d.left -= dt;
             let head = d.trail.last().map(|p| frame.proj.to_screen(p.0, p.1)).filter(|p| r.contains(*p));
             let Some(p) = head.filter(|_| d.left > 0.0) else {
@@ -977,13 +979,13 @@ impl App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").size(16.0)).frame(false)).on_hover_text("Close").clicked() {
+                    if icon_button(ui, "×", "Close").clicked() {
                         self.intel_ui.x.side_open = false;
                     }
                 });
             });
             ui.add_space(2.0);
-            let out = egui::ScrollArea::vertical().id_salt("intel_side_scroll").auto_shrink([false, false]).show(ui, |ui| match self.intel_ui.x.tab {
+            let out = egui::ScrollArea::vertical().id_salt("intel_side_scroll").auto_shrink([false, false]).show_following(ui, |ui| match self.intel_ui.x.tab {
                 SideTab::Brief => self.intel_brief(ui, v),
                 SideTab::Cameras => self.intel_cameras(ui, v),
                 SideTab::Tools => self.intel_tools(ui),
@@ -1031,7 +1033,7 @@ impl App {
         }
         if since > 0 {
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("A ring marks what is new since you last opened Intel, {}.", ago(since))).size(10.5).color(text_dim()));
+            ui.label(RichText::new(format!("A ring marks what is new since you last opened Intel, {}.", ago(since))).size(11.0).color(text_dim()));
         }
     }
 
@@ -1091,7 +1093,7 @@ impl App {
                 }
             });
         }
-        ui.label(RichText::new("Each picture shows its age and is replaced every minute.").size(10.5).color(text_dim()));
+        ui.label(RichText::new("Each picture shows its age and is replaced every minute.").size(11.0).color(text_dim()));
         if let Some(s) = open {
             let at = (s.lat, s.lon);
             self.intel_pick(Picked::Spot(Arc::new(s)), at, None);
@@ -1140,8 +1142,8 @@ impl App {
         if let Some((la, lo, km)) = fly {
             self.intel_ui.map.fly_to(la, lo, Some((20_000.0 / km).log2().clamp(2.0, 9.0)));
         }
-        ui.add(egui::TextEdit::singleline(&mut self.intel_ui.x.zone_name).hint_text("Name, such as Home").desired_width(f32::INFINITY));
-        ui.add(egui::Slider::new(&mut self.intel_ui.x.zone_km, 25.0..=2000.0).logarithmic(true).suffix(" km").fixed_decimals(0));
+        ui.add(field(&mut self.intel_ui.x.zone_name, "Name, such as Home").desired_width(f32::INFINITY));
+        ui.add(egui::Slider::new(&mut self.intel_ui.x.zone_km, 25.0..=2000.0).logarithmic(true).suffix(" km").fixed_decimals(0)).called("Zone size");
         if action_button(ui, "Add at the middle of the map", true).clicked() {
             let (lat, lon) = self.intel_ui.map.center();
             let x = &mut self.intel_ui.x;
@@ -1167,7 +1169,7 @@ impl App {
         ui.separator();
         head(ui, "Your own data");
         ui.label(RichText::new("Add a GeoJSON file or web address. ArcGIS, QGIS and most city data sites offer it.").size(11.0).color(text_dim()));
-        ui.add(egui::TextEdit::singleline(&mut self.intel_ui.x.custom_new).hint_text("https://… or a file path").desired_width(f32::INFINITY));
+        ui.add(field(&mut self.intel_ui.x.custom_new, "https://… or a file path").desired_width(f32::INFINITY));
         if action_button(ui, "Add", false).clicked() {
             let t = self.intel_ui.x.custom_new.trim().trim_matches('"').to_string();
             if !t.is_empty() && !self.p.settings.intel_custom.contains(&t) {
@@ -1190,8 +1192,8 @@ impl App {
                     _ => "Loading".into(),
                 };
                 ui.label(RichText::new(trim(c.rsplit(['/', '\\']).next().unwrap_or(c), 22)).size(11.5)).on_hover_text(c);
-                ui.label(RichText::new(trim(&note, 24)).size(10.5).color(text_dim())).on_hover_text(note);
-                if ui.add(egui::Button::new("×").small()).on_hover_text("Remove").clicked() {
+                ui.label(RichText::new(trim(&note, 24)).size(11.0).color(text_dim())).on_hover_text(note);
+                if icon_button(ui, "×", "Remove").clicked() {
                     drop = Some(i);
                 }
             });
@@ -1231,7 +1233,7 @@ impl App {
         let b = Rect::from_center_size(pos2(r.left() + 24.0, r.center().y), vec2(30.0, 30.0));
         let play = ui.interact(b, ui.id().with("intel_play"), Sense::click()).on_hover_text("Play the last 24 hours").on_hover_cursor(egui::CursorIcon::PointingHand);
         play.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Play the last 24 hours"));
-        p.circle_filled(b.center(), 14.0, if play.hovered() { with_alpha(accent(), 210) } else { accent() });
+        p.circle_filled(b.center(), 14.0, if play.hovered() { pal().accent_hover } else { accent_fill() });
         if self.intel_ui.x.playing {
             for dx in [-4.0, 2.0] {
                 p.rect_filled(Rect::from_min_size(b.center() + vec2(dx, -5.0), vec2(3.0, 10.0)), CornerRadius::same(1), Color32::WHITE);
@@ -1283,15 +1285,25 @@ impl App {
         }
         p.line_segment([track.left_bottom(), track.right_bottom()], Stroke::new(1.0_f32, card_border()));
         let ink = FontId::proportional(9.5);
-        for h in [24, 18, 12, 6] {
-            let t = v.unix - h as f64 * 3600.0;
+        let hours: &[i32] = if track.width() < 260.0 { &[24, 12] } else { &[24, 18, 12, 6] };
+        for h in hours {
+            let t = v.unix - *h as f64 * 3600.0;
             let x = x_of(t);
             p.line_segment([pos2(x, track.bottom()), pos2(x, track.bottom() + 3.0)], Stroke::new(1.0_f32, text_faint()));
-            p.text(pos2(x, track.bottom() + 8.0), if h == 24 { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER }, local(t, "%H:%M"), ink.clone(), text_dim());
+            p.text(pos2(x, track.bottom() + 8.0), if *h == 24 { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER }, local(t, "%H:%M"), ink.clone(), text_dim());
         }
         p.text(pos2(track.right(), track.bottom() + 8.0), Align2::RIGHT_CENTER, "Now", ink, text_dim());
 
         let drag = ui.interact(track.expand2(vec2(6.0, 8.0)), ui.id().with("intel_scrub"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        name_field(&drag, "Time shown. The left and right arrows move it by half an hour.");
+        keep_arrows(ui, &drag);
+        if drag.has_focus() {
+            let step = ui.input(|i| i.num_presses(egui::Key::ArrowLeft) as f64 - i.num_presses(egui::Key::ArrowRight) as f64) * 0.5;
+            if step != 0.0 {
+                self.intel_ui.x.back = (self.intel_ui.x.back + step).clamp(0.0, HOURS);
+                self.intel_ui.x.playing = false;
+            }
+        }
         if let Some(at) = drag.interact_pointer_pos().filter(|_| drag.dragged() || drag.clicked()) {
             let back = ((track.right() - at.x) / track.width()) as f64 * HOURS;
             let x = &mut self.intel_ui.x;

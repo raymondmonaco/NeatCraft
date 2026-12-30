@@ -245,6 +245,7 @@ fn float_panel(ui: &egui::Ui, r: Rect, id: &str) {
 
 fn row(ui: &mut egui::Ui, title: &str, sub: &str, icon: Color32) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let resp = named(resp, egui::WidgetType::Button, format!("{title}. {sub}")).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(6), subtle_hover());
     }
@@ -518,8 +519,8 @@ fn search_box(ui: &mut egui::Ui, f: &mut FlightsUi, list: &[Aircraft], rect: Rec
     float_panel(ui, r, "flight_search");
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(12.0, 6.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let has_text = !f.query.is_empty();
-    let edit = c.add(egui::TextEdit::singleline(&mut f.query).hint_text("Flight, tail number or airport").frame(false).desired_width(if has_text { 212.0 } else { 238.0 }));
-    if has_text && c.add(egui::Button::new("×").frame(false)).on_hover_text("Clear").clicked() {
+    let edit = c.add(field(&mut f.query, "Flight, tail number or airport").bare().desired_width(if has_text { 204.0 } else { 238.0 }));
+    if has_text && icon_button(&mut c, "×", "Clear").clicked() {
         f.query.clear();
         f.feed.clear_lookup();
         return;
@@ -582,6 +583,7 @@ fn options(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect) {
     float_panel(ui, bar, "flight_bar");
     let btn = Rect::from_min_size(bar.min, vec2(92.0, 36.0));
     let b = ui.interact(btn, ui.id().with("flight_options"), Sense::click());
+    let b = named_on(b, egui::WidgetType::Button, "Map and filter", f.options_open).on_hover_cursor(egui::CursorIcon::PointingHand);
     if b.clicked() {
         f.options_open = !f.options_open;
     }
@@ -609,7 +611,7 @@ fn options(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect) {
     let r = Rect::from_min_size(pos2(bar.left(), bar.top() - h - 8.0), vec2(300.0, h));
     float_panel(ui, r, "flight_options_panel");
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(14.0)));
-    egui::ScrollArea::vertical().id_salt("flight_options_scroll").auto_shrink([false, false]).show(&mut c, |ui| {
+    egui::ScrollArea::vertical().id_salt("flight_options_scroll").auto_shrink([false, false]).show_following(&mut c, |ui| {
         ui.label(RichText::new("Map").strong());
         ui.horizontal_wrapped(|ui| {
             for s in MapStyle::ALL {
@@ -620,7 +622,7 @@ fn options(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect) {
         if f.radar {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Strength").size(12.0).color(text_dim()));
-                ui.add(egui::Slider::new(&mut f.radar_opacity, 0.2..=1.0).show_value(false));
+                ui.add(egui::Slider::new(&mut f.radar_opacity, 0.2..=1.0).show_value(false)).called("Rain radar strength");
             });
         }
         ui.checkbox(&mut f.show_airports, "Airports");
@@ -636,10 +638,10 @@ fn options(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect) {
         let top = |v: f32| if v >= MAX_ALT { "no limit".to_string() } else { format!("{} ft", thousands(v as f64)) };
         egui::Grid::new("flight_alt").num_columns(2).show(ui, |ui| {
             ui.label(RichText::new("Lowest").size(12.0).color(text_dim()));
-            ui.add(egui::Slider::new(&mut f.alt.0, 0.0..=MAX_ALT).step_by(1000.0).custom_formatter(|v, _| format!("{} ft", thousands(v))));
+            ui.add(egui::Slider::new(&mut f.alt.0, 0.0..=MAX_ALT).step_by(1000.0).custom_formatter(|v, _| format!("{} ft", thousands(v)))).called("Lowest altitude");
             ui.end_row();
             ui.label(RichText::new("Highest").size(12.0).color(text_dim()));
-            ui.add(egui::Slider::new(&mut f.alt.1, 0.0..=MAX_ALT).step_by(1000.0).custom_formatter(|v, _| top(v as f32)));
+            ui.add(egui::Slider::new(&mut f.alt.1, 0.0..=MAX_ALT).step_by(1000.0).custom_formatter(|v, _| top(v as f32))).called("Highest altitude");
             ui.end_row();
         });
         f.alt.1 = f.alt.1.max(f.alt.0);
@@ -659,10 +661,10 @@ fn detail_panel(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect, a: &Aircraft, 
     c.horizontal(|ui| {
         ui.label(RichText::new(a.title()).size(24.0).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = ui.add(egui::Button::new(RichText::new("×").size(20.0)).frame(false)).on_hover_text("Close (Esc)").clicked();
+            close = icon_button(ui, "×", "Close (Esc)").clicked();
         });
     });
-    egui::ScrollArea::vertical().id_salt("flight_detail_scroll").auto_shrink([false, false]).show(&mut c, |ui| {
+    egui::ScrollArea::vertical().id_salt("flight_detail_scroll").auto_shrink([false, false]).show_following(&mut c, |ui| {
         let w = ui.available_width();
         if let Some(n) = airline(&a.callsign) {
             ui.label(RichText::new(n).size(14.0).color(text_dim()));
@@ -729,7 +731,7 @@ fn detail_panel(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect, a: &Aircraft, 
                             ui.label(RichText::new(format!("{} left{}", dist_text(left, miles), eta.unwrap_or_default())).size(12.0).color(text_dim()));
                         });
                     });
-                    ui.label(RichText::new("Usual route for this flight number. Time left assumes a straight path at the current speed.").size(10.5).color(text_faint()));
+                    ui.label(RichText::new("Usual route for this flight number. Time left assumes a straight path at the current speed.").size(11.0).color(text_faint()));
                 }
             }
             Some(RouteState::Loading) => {

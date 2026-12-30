@@ -22,6 +22,7 @@ use std::path::PathBuf;
 fn snap_mini_button(ui: &mut egui::Ui, label: &str, fill_frac: Rect) -> egui::Response {
     let p = pal();
     let (r, resp) = ui.allocate_exact_size(vec2(88.0, 56.0), Sense::click());
+    let resp = named(resp, egui::WidgetType::Button, label);
     let bg = if resp.hovered() { p.card_hover } else { p.well };
     let border = if resp.hovered() { p.accent } else { p.card_border };
     ui.painter().rect_filled(r, CornerRadius::same(5), bg);
@@ -35,7 +36,7 @@ fn snap_mini_button(ui: &mut egui::Ui, label: &str, fill_frac: Rect) -> egui::Re
     )
     .shrink(1.0);
     ui.painter().rect_filled(sub, CornerRadius::same(2), if resp.hovered() { p.accent } else { with_alpha(p.accent, 210) });
-    ui.painter().text(pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, label, FontId::proportional(10.5), p.text);
+    ui.painter().text(pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, label, FontId::proportional(11.0), p.text);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -58,10 +59,7 @@ impl App {
         }
 
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Window Manager").size(26.0).strong());
-                ui.label(RichText::new("Snap windows into halves, quarters, thirds or ninths, auto-tile, send across displays, and switch or close open windows.").size(12.5).color(text_dim()));
-            });
+            ui.label(RichText::new("Window Manager").size(26.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, "Refresh Windows", true).clicked() {
                     self.win_mgr.displays = windows_mgr::list_displays();
@@ -88,21 +86,22 @@ impl App {
                 }
             });
         });
+        ui.label(RichText::new("Snap windows into halves, quarters, thirds or ninths, auto-tile, send across displays, and switch or close open windows.").size(12.5).color(text_dim()));
         if !self.win_mgr.status_msg.is_empty() {
             ui.add_space(4.0);
             ui.label(RichText::new(&self.win_mgr.status_msg).size(12.0).color(if self.win_mgr.status_msg.contains("Accessibility") { warn() } else { text_dim() }));
         }
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical().id_salt("win_mgr_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("win_mgr_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             let w = ui.available_width();
             // Snap layout presets
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
                     section_title(ui, "Snap & Layout Grid");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::DragValue::new(&mut self.win_mgr.gap_px).range(0..=32).suffix(" px gap"));
+                        ui.add(egui::DragValue::new(&mut self.win_mgr.gap_px).range(0..=32).suffix(" px gap")).called("Gap between windows");
                         ui.checkbox(&mut self.win_mgr.show_ninths, "Show Sixths & Ninths");
                         if ui.button("Restore Previous").clicked() {
                             match windows_mgr::restore_window(&mut self.win_mgr) {
@@ -145,7 +144,7 @@ impl App {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         for idx in 0..6u8 {
-                            if ui.small_button(format!("Sixth {}", idx + 1)).clicked() {
+                            if ui.button(format!("Sixth {}", idx + 1)).clicked() {
                                 match windows_mgr::apply_snap(&mut self.win_mgr, SnapLayout::Sixth(idx), None) {
                                     Ok(m) => self.toast(m),
                                     Err(e) => self.win_mgr.status_msg = e,
@@ -154,7 +153,7 @@ impl App {
                         }
                         ui.separator();
                         for idx in 0..9u8 {
-                            if ui.small_button(format!("Ninth {}", idx + 1)).clicked() {
+                            if ui.button(format!("Ninth {}", idx + 1)).clicked() {
                                 match windows_mgr::apply_snap(&mut self.win_mgr, SnapLayout::Ninth(idx), None) {
                                     Ok(m) => self.toast(m),
                                     Err(e) => self.win_mgr.status_msg = e,
@@ -174,7 +173,7 @@ impl App {
                         ("+ Larger", -20, -15, 40, 30),
                         ("− Smaller", 20, 15, -40, -30),
                     ] {
-                        if ui.small_button(lbl).clicked() {
+                        if ui.button(lbl).clicked() {
                             match windows_mgr::nudge_window(&mut self.win_mgr, dx, dy, dw, dh) {
                                 Ok(m) => self.toast(m),
                                 Err(e) => self.win_mgr.status_msg = e,
@@ -182,13 +181,13 @@ impl App {
                         }
                     }
                     ui.separator();
-                    if ui.small_button("◀ Prev Display").clicked() {
+                    if ui.button("◀ Prev Display").clicked() {
                         match windows_mgr::move_to_display(&mut self.win_mgr, -1) {
                             Ok(m) => self.toast(m),
                             Err(e) => self.win_mgr.status_msg = e,
                         }
                     }
-                    if ui.small_button("Next Display ▶").clicked() {
+                    if ui.button("Next Display ▶").clicked() {
                         match windows_mgr::move_to_display(&mut self.win_mgr, 1) {
                             Ok(m) => self.toast(m),
                             Err(e) => self.win_mgr.status_msg = e,
@@ -205,7 +204,7 @@ impl App {
                     ui.horizontal(|ui| {
                         section_title(ui, "Open Window Switcher");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.win_mgr.search).hint_text("Filter by app or window title…").desired_width(210.0));
+                            ui.add(field(&mut self.win_mgr.search, "Filter by app or window title…").desired_width(210.0));
                         });
                     });
                     let q = self.win_mgr.search.to_lowercase();
@@ -221,16 +220,16 @@ impl App {
                                 self.win_mgr.selected = Some(key.clone());
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("✕").on_hover_text("Close window").clicked() {
+                                if icon_button(ui, "✕", &format!("Close window {}", win.title)).clicked() {
                                     let _ = windows_mgr::close_window(&win.app, win.win_index);
                                 }
-                                if ui.small_button("⤢").on_hover_text("Toggle Full Screen").clicked() {
+                                if icon_button(ui, "⤢", "Toggle full screen").clicked() {
                                     let _ = windows_mgr::toggle_fullscreen(&win.app, win.win_index);
                                 }
-                                if ui.small_button("−").on_hover_text("Minimize").clicked() {
+                                if ui.button("−").on_hover_text("Minimize").clicked() {
                                     let _ = windows_mgr::minimize_window(&win.app, win.win_index);
                                 }
-                                if ui.small_button("Focus").clicked() {
+                                if ui.button("Focus").clicked() {
                                     self.win_mgr.selected = Some(key);
                                     let _ = windows_mgr::focus_window(&win.app, win.win_index);
                                 }
@@ -241,11 +240,11 @@ impl App {
                 });
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.32 - 38.0).max(200.0));
+                    fill_width(ui);
                     section_title(ui, "App Exceptions");
                     ui.label(RichText::new("Ignored by Window Manager & Switcher.").size(11.5).color(text_dim()));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.win_mgr.new_exception).hint_text("App name…").desired_width(130.0));
+                        ui.add(field(&mut self.win_mgr.new_exception, "App name…").desired_width(130.0));
                         if ui.button("Add").clicked() {
                             let n = self.win_mgr.new_exception.trim().to_string();
                             if !n.is_empty() && !self.p.settings.app_exceptions.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
@@ -259,7 +258,7 @@ impl App {
                     for (i, ex) in self.p.settings.app_exceptions.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(ex);
-                            if ui.small_button("✕").clicked() {
+                            if icon_button(ui, "✕", &format!("Remove {ex}")).clicked() {
                                 remove_idx = Some(i);
                             }
                         });
@@ -363,7 +362,7 @@ impl App {
                         for d in [0u32, 3, 5, 10] {
                             ui.selectable_value(&mut self.capture.delay_secs, d, if d == 0 { "No delay".into() } else { format!("{d}s delay") });
                         }
-                    });
+                    }).response.called("Delay before the picture");
             });
         });
         ui.label(RichText::new("Capture, annotate, redact, add studio backdrops, OCR text/QR, measure pixels, check WCAG/APCA contrast, or pin floating shots.").size(12.5).color(text_dim()));
@@ -388,22 +387,22 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.color_edit_button_srgb(&mut self.capture.color);
+                ui.color_edit_button_srgb(&mut self.capture.color).called("Drawing color");
                 if self.capture.tool == ToolKind::Text {
-                    ui.add(egui::TextEdit::singleline(&mut self.capture.text_input).hint_text("Label text").desired_width(110.0));
+                    ui.add(field(&mut self.capture.text_input, "Label text").desired_width(110.0));
                 }
                 ui.separator();
-                if ui.small_button("Undo").clicked() {
+                if ui.button("Undo").clicked() {
                     self.capture.annotations.pop();
                 }
-                if ui.small_button("Rotate 90°").clicked() {
+                if ui.button("Rotate 90°").clicked() {
                     if let Some(im) = self.capture.img.take() {
                         self.capture.img = Some(capture_studio::rotate_90_cw(&im));
                         self.capture.annotations.clear();
                         self.capture.tex_dirty = true;
                     }
                 }
-                if ui.small_button("OCR / QR").clicked() {
+                if ui.button("OCR / QR").clicked() {
                     if let Some(im) = &self.capture.img {
                         self.capture.status = format!("Reading text with {}…", crate::platform::os().ocr_engine());
                         self.capture.pending_ocr = Some(capture_studio::spawn_vision_ocr(im.clone()));
@@ -411,7 +410,7 @@ impl App {
                         self.toast("Capture or open an image first.");
                     }
                 }
-                if ui.small_button("Pin to Screen").clicked() {
+                if ui.button("Pin to Screen").clicked() {
                     if let Some(im) = &self.capture.img {
                         let flat = capture_studio::render_flattened(im, &self.capture.annotations, self.capture.backdrop, self.capture.backdrop_pad, self.capture.corner_radius);
                         let (w, h) = (flat.width() as f32, flat.height() as f32);
@@ -423,7 +422,7 @@ impl App {
                         self.toast("Pinned screenshot as an always-on-top floating window.");
                     }
                 }
-                if ui.small_button("Copy & Save PNG").clicked() {
+                if ui.button("Copy & Save PNG").clicked() {
                     if let Some(im) = &self.capture.img {
                         let flat = capture_studio::render_flattened(im, &self.capture.annotations, self.capture.backdrop, self.capture.backdrop_pad, self.capture.corner_radius);
                         let out_p = capture_studio::default_capture_path(&self.p.settings.capture_dir, &self.p.settings.capture_template, self.capture.shot_counter);
@@ -440,7 +439,7 @@ impl App {
 
         let avail = ui.available_size();
         let side_w = 275.0_f32;
-        let canvas_w = (avail.x - side_w - 14.0).max(320.0);
+        let canvas_w = (avail.x - side_w - 20.0).max(320.0);
         let canvas_h = (avail.y - 8.0).max(320.0);
 
         ui.horizontal_top(|ui| {
@@ -452,6 +451,7 @@ impl App {
                     let (iw, ih) = (im.width() as f32, im.height() as f32);
                     let box_sz = vec2(canvas_w - 32.0, canvas_h - 32.0);
                     let (canvas_r, resp) = ui.allocate_exact_size(box_sz, Sense::click_and_drag());
+                    name_field(&resp, "Picture to edit");
                     // Backdrop preview
                     if self.capture.backdrop != BackdropPreset::None {
                         let (c1, c2) = self.capture.backdrop.colors();
@@ -587,7 +587,7 @@ impl App {
             // Right Inspector: Backdrops, Color Contrast (WCAG & APCA), OCR Output, Auto-Save Template
             ui.vertical(|ui| {
                 ui.set_width(side_w);
-                egui::ScrollArea::vertical().id_salt("cap_inspector").max_height(canvas_h).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("cap_inspector").max_height(canvas_h).show_following(ui, |ui| {
                     ui.vertical(|ui| {
                         vpanel(ui, |ui| {
                             ui.set_width(side_w - 28.0);
@@ -613,10 +613,10 @@ impl App {
                                 ui.radio_value(&mut self.capture.pick_target_bg, true, "Background");
                             });
                             ui.horizontal(|ui| {
-                                ui.color_edit_button_srgb(&mut self.capture.picked_fg);
+                                ui.color_edit_button_srgb(&mut self.capture.picked_fg).called("Text color");
                                 ui.label(capture_studio::rgb_hex(self.capture.picked_fg));
                                 ui.label("on");
-                                ui.color_edit_button_srgb(&mut self.capture.picked_bg);
+                                ui.color_edit_button_srgb(&mut self.capture.picked_bg).called("Background color");
                                 ui.label(capture_studio::rgb_hex(self.capture.picked_bg));
                             });
                             let ratio = capture_studio::wcag_contrast(self.capture.picked_fg, self.capture.picked_bg);
@@ -632,8 +632,8 @@ impl App {
                             if self.capture.ocr_output.is_empty() {
                                 ui.label(RichText::new(if crate::platform::os() == crate::platform::Os::Mac { "Click OCR / QR above to extract text or decode QR codes using Apple Vision." } else { "Click OCR above to extract text using Tesseract." }).size(11.5).color(text_faint()));
                             } else {
-                                ui.add(egui::TextEdit::multiline(&mut self.capture.ocr_output).desired_rows(4).desired_width(side_w - 38.0));
-                                if ui.small_button("Copy Extracted Text").clicked() {
+                                ui.add(egui::TextEdit::multiline(&mut self.capture.ocr_output).desired_rows(4).desired_width(side_w - 38.0)).called("Text found in the picture");
+                                if ui.button("Copy Extracted Text").clicked() {
                                     ui.ctx().copy_text(self.capture.ocr_output.clone());
                                     self.toast("Copied extracted text.");
                                 }
@@ -647,7 +647,7 @@ impl App {
                             ch |= ui.checkbox(&mut self.p.settings.capture_auto_copy, "Auto-copy to clipboard").changed();
                             ch |= ui.checkbox(&mut self.p.settings.capture_auto_save, "Auto-save PNG").changed();
                             ui.label(RichText::new("Filename template:").size(11.5).color(text_dim()));
-                            ch |= ui.add(egui::TextEdit::singleline(&mut self.p.settings.capture_template).desired_width(side_w - 38.0)).changed();
+                            ch |= ui.add(field(&mut self.p.settings.capture_template, "").named("File name template").desired_width(side_w - 38.0)).changed();
                             if ch {
                                 self.dirty = true;
                             }
@@ -678,9 +678,9 @@ impl App {
                     .show(vctx, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Pinned Shot").size(11.0).color(text_dim()));
-                            ui.add(egui::Slider::new(&mut pin.opacity, 0.25..=1.0).show_value(false));
+                            ui.add(egui::Slider::new(&mut pin.opacity, 0.25..=1.0).show_value(false)).called("Opacity");
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("✕").clicked() {
+                                if icon_button(ui, "✕", "Close").clicked() {
                                     should_close = true;
                                 }
                             });
@@ -707,14 +707,11 @@ impl App {
             self.net_guard.last_refresh = std::time::Instant::now();
             net_audit::spawn_refresh(self.net_guard.data.clone());
         }
-        if ui.link(RichText::new("‹ Protection").color(text_dim())).clicked() {
+        if back_link(ui, Module::Protection.name()).clicked() {
             self.page = Page::Module(Module::Protection);
         }
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Network Guard").size(26.0).strong());
-                ui.label(RichText::new("Audit live outgoing connections, inspect code signatures & parent processes, look up binaries on VirusTotal, and manage allow/block watchlists.").size(12.5).color(text_dim()));
-            });
+            ui.label(RichText::new("Network Guard").size(26.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, "Refresh Connections", true).clicked() {
                     self.net_guard.last_refresh = std::time::Instant::now();
@@ -725,13 +722,14 @@ impl App {
                 }
             });
         });
+        ui.label(RichText::new("Audit live outgoing connections, inspect code signatures & parent processes, look up binaries on VirusTotal, and manage allow/block watchlists.").size(12.5).color(text_dim()));
         ui.add_space(6.0);
 
         let snap = self.net_guard.data.lock().map(|g| g.clone()).unwrap_or_default();
         let now = now_secs();
         let talkers = net_audit::top_talkers(&snap.connections);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.net_guard.filter).hint_text("Filter by process, host, port…").desired_width(240.0));
+            ui.add(field(&mut self.net_guard.filter, "Filter by process, host, port…").desired_width(240.0));
             ui.checkbox(&mut self.net_guard.only_established, "Established only");
             ui.label(RichText::new(&snap.status).size(12.0).color(text_dim()));
             if !talkers.is_empty() {
@@ -750,7 +748,10 @@ impl App {
                 ui.set_height(h - 20.0);
                 section_title(ui, "Live Network Sockets");
                 let q = self.net_guard.filter.to_lowercase();
-                egui::ScrollArea::vertical().id_salt("net_guard_rows").auto_shrink([false, false]).show(ui, |ui| {
+                if snap.connections.is_empty() {
+                    ui.label(RichText::new("No open connections to show yet. Choose Refresh Connections to look again.").color(text_dim()));
+                }
+                egui::ScrollArea::vertical().id_salt("net_guard_rows").auto_shrink([false, false]).show_following(ui, |ui| {
                     for row in snap.connections.iter().filter(|r| {
                         (!self.net_guard.only_established || r.state == "ESTABLISHED")
                             && (q.is_empty() || r.process.to_lowercase().contains(&q) || r.remote.to_lowercase().contains(&q) || r.local.to_lowercase().contains(&q))
@@ -768,7 +769,7 @@ impl App {
                             ui.label(RichText::new(&row.proto).size(11.0).color(text_faint()));
                             ui.label(RichText::new(trim(&row.remote, 30)).size(11.5).color(text_dim()));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(&row.state).size(10.5).color(if row.state == "ESTABLISHED" { good() } else { text_faint() }));
+                                ui.label(RichText::new(&row.state).size(11.0).color(if row.state == "ESTABLISHED" { good() } else { text_faint() }));
                             });
                         });
                     }
@@ -776,9 +777,8 @@ impl App {
             });
             ui.add_space(8.0);
             ui.vertical(|ui| {
-                let rw = (w * 0.38 - 32.0).max(240.0);
                 vpanel(ui, |ui| {
-                    ui.set_width(rw);
+                    fill_width(ui);
                     section_title(ui, "Process Inspector");
                     if let Some(det) = &snap.selected_details {
                         ui.label(RichText::new(format!("{} (PID {})", det.name, det.pid)).size(13.5).strong());
@@ -787,7 +787,7 @@ impl App {
                         ui.label(RichText::new(format!("Signature: {}", det.code_signature)).size(11.5).color(if det.code_signature.starts_with("Signed") { good() } else { warn() }));
                         if !det.sha256.is_empty() {
                             ui.label(RichText::new(format!("SHA-256: {}…", &det.sha256[..20.min(det.sha256.len())])).size(11.0).color(text_faint()));
-                            if ui.small_button("Check on VirusTotal ↗").clicked() {
+                            if ui.button("Check on VirusTotal ↗").clicked() {
                                 fsutil::open_url(&format!("https://www.virustotal.com/gui/file/{}", det.sha256));
                             }
                         }
@@ -797,14 +797,14 @@ impl App {
                 });
                 ui.add_space(8.0);
                 vpanel(ui, |ui| {
-                    ui.set_width(rw);
+                    fill_width(ui);
                     section_title(ui, "Allow / Watchlist Rules");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.net_guard.new_rule_pattern).hint_text("Process or IP/host…").desired_width(135.0));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(field(&mut self.net_guard.new_rule_pattern, "Process or IP/host…").desired_width(135.0));
                         ui.radio_value(&mut self.net_guard.new_rule_allow, true, "Allow");
                         ui.radio_value(&mut self.net_guard.new_rule_allow, false, "Flag");
                     });
-                    if ui.small_button("+ Add Rule").clicked() {
+                    if ui.button("+ Add Rule").clicked() {
                         let pat = self.net_guard.new_rule_pattern.trim().to_string();
                         if !pat.is_empty() {
                             let id = self.p.new_id();
@@ -826,7 +826,7 @@ impl App {
                             badge(ui, if r.allow { "ALLOW" } else { "FLAG" }, if r.allow { good() } else { bad() });
                             ui.label(RichText::new(&r.pattern).size(12.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("✕").clicked() {
+                                if named(ui.button("✕").on_hover_text("Delete"), egui::WidgetType::Button, format!("Delete the rule for {}", r.pattern)).clicked() {
                                     del = Some(i);
                                 }
                             });
@@ -844,7 +844,7 @@ impl App {
     // ------------------------------------------------------------ 4. Dev & Packages Manager
 
     pub fn page_dev_packages(&mut self, ui: &mut egui::Ui) {
-        if ui.link(RichText::new("‹ Applications").color(text_dim())).clicked() {
+        if back_link(ui, Module::Applications.name()).clicked() {
             self.page = Page::Module(Module::Applications);
         }
         let snap = self.dev_pkg.data.lock().map(|g| g.clone()).unwrap_or_default();
@@ -853,10 +853,7 @@ impl App {
         }
 
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Dev & Packages").size(26.0).strong());
-                ui.label(RichText::new(crate::platform::os().dev_blurb()).size(12.5).color(text_dim()));
-            });
+            ui.label(RichText::new("Dev & Packages").size(26.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, if snap.scanning { "Scanning…" } else { "Rescan" }, true).clicked() && !snap.scanning {
                     dev_pkg::spawn_scan(self.dev_pkg.data.clone());
@@ -866,6 +863,7 @@ impl App {
                 }
             });
         });
+        ui.label(RichText::new(crate::platform::os().dev_blurb()).size(12.5).color(text_dim()));
         if snap.scanning {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -894,16 +892,15 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.dev_pkg.filter).hint_text("Filter…").desired_width(180.0));
+                ui.add(field(&mut self.dev_pkg.filter, "Filter…").desired_width(180.0));
             });
         });
         ui.add_space(6.0);
 
         let q = self.dev_pkg.filter.to_lowercase();
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("dev_pkg_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("dev_pkg_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 match self.dev_pkg.tab {
                     0 => {
                         let tot: u64 = snap.dev_caches.iter().map(|c| c.size).sum();
@@ -917,7 +914,7 @@ impl App {
                                 ui.label(RichText::new(&c.label).strong());
                                 ui.label(RichText::new(fsutil::display_path(&c.path)).size(11.5).color(text_faint()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button(format!("Move to {}", crate::platform::os().trash())).clicked() {
+                                    if ui.button(format!("Move to {}", crate::platform::os().trash())).clicked() {
                                         match dev_pkg::trash_dev_cache(&c.path) {
                                             Ok(()) => {
                                                 self.toast(format!("Moved {} to the {}.", c.label, crate::platform::os().trash()));
@@ -926,7 +923,7 @@ impl App {
                                             Err(e) => self.toast(e),
                                         }
                                     }
-                                    if ui.small_button("Reveal").clicked() {
+                                    if ui.button("Reveal").clicked() {
                                         fsutil::reveal(&c.path);
                                     }
                                     ui.label(RichText::new(human_bytes(c.size)).strong());
@@ -946,7 +943,7 @@ impl App {
                                 ui.label(RichText::new(&p.version).size(12.0).color(text_dim()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if let Some(nv) = &p.outdated_to {
-                                        if ui.small_button(format!("Update → {nv}")).clicked() {
+                                        if ui.button(format!("Update → {nv}")).clicked() {
                                             dev_pkg::run_brew_upgrade_pkg(self.dev_pkg.data.clone(), snap.brew_path.clone(), p.name.clone(), p.is_cask);
                                         }
                                     }
@@ -962,7 +959,7 @@ impl App {
                                 ui.label(RichText::new(&a.app_name).strong());
                                 badge(ui, &a.arches, if a.arches.starts_with("Universal") { warn() } else { good() });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("Reveal").clicked() {
+                                    if ui.button("Reveal").clicked() {
                                         fsutil::reveal(&a.app_path);
                                     }
                                     ui.label(RichText::new(format!("{} extra langs · {}", a.unused_langs, human_bytes(a.lang_bytes))).size(11.5).color(text_dim()));
@@ -988,23 +985,21 @@ impl App {
         let today_s = today.format("%Y-%m-%d").to_string();
 
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Tasks").size(26.0).strong());
-                ui.label(RichText::new("Natural-language quick add with priorities (p1–p4), #projects, @labels, due dates, recurring schedules, and List / Board views.").size(12.5).color(text_dim()));
-            });
+            ui.label(RichText::new("Tasks").size(26.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.selectable_value(&mut self.tasks_ui.view, TaskViewMode::Board, "Board");
                 ui.selectable_value(&mut self.tasks_ui.view, TaskViewMode::List, "List");
             });
         });
+        ui.label(RichText::new("Natural-language quick add with priorities (p1–p4), #projects, @labels, due dates, recurring schedules, and List / Board views.").size(12.5).color(text_dim()));
         ui.add_space(6.0);
 
         // Quick Add bar
         vpanel(ui, |ui| {
             ui.horizontal(|ui| {
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.tasks_ui.quick_input)
-                        .hint_text("Quick add: e.g. \"Clean Downloads every friday p1 #Home @maintenance\" (press Enter)")
+                    field(&mut self.tasks_ui.quick_input, "Clean Downloads every friday p1 #Home @maintenance")
+                        .named("New task")
                         .desired_width((ui.available_width() - 105.0).max(240.0)),
                 );
                 let submit = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || action_button(ui, "Add Task", true).clicked();
@@ -1027,7 +1022,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.tasks_ui.search_query).hint_text("Filter: p1 #Home @label…").desired_width(210.0));
+                ui.add(field(&mut self.tasks_ui.search_query, "Filter: p1 #Home @label…").desired_width(210.0));
             });
         });
         ui.add_space(6.0);
@@ -1064,12 +1059,12 @@ impl App {
             _ => text_faint(),
         };
 
-        egui::ScrollArea::vertical().id_salt("tasks_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("tasks_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             let w = ui.available_width();
             match self.tasks_ui.view {
                 TaskViewMode::List => {
                     vpanel(ui, |ui| {
-                        ui.set_width(w - 28.0);
+                        fill_width(ui);
                         if visible_ids.is_empty() {
                             ui.label(RichText::new("No tasks match this view. Type above to add one in natural language!").color(text_faint()));
                         }
@@ -1077,7 +1072,9 @@ impl App {
                             let Some(t) = self.p.tasks.iter().find(|x| x.id == *id) else { continue };
                             ui.horizontal(|ui| {
                                 let mut done = t.status == 2;
-                                if ui.checkbox(&mut done, "").changed() {
+                                let tick = ui.checkbox(&mut done, "");
+                                name_field(&tick, &format!("Done: {}", t.title));
+                                if tick.changed() {
                                     if done {
                                         complete_id = Some(t.id);
                                     } else {
@@ -1090,7 +1087,7 @@ impl App {
                                 } else {
                                     RichText::new(&t.title).strong()
                                 };
-                                if ui.add(egui::Label::new(title_rt).sense(Sense::click())).clicked() {
+                                if ui.add(egui::Button::new(title_rt).frame(false).min_size(vec2(24.0, 24.0))).on_hover_text("Show steps").clicked() {
                                     self.tasks_ui.expanded_id = if self.tasks_ui.expanded_id == Some(t.id) { None } else { Some(t.id) };
                                 }
                                 ui.label(RichText::new(format!("#{}", t.project)).size(11.5).color(accent()));
@@ -1098,7 +1095,7 @@ impl App {
                                     ui.label(RichText::new(format!("@{l}")).size(11.0).color(text_dim()));
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("✕").clicked() {
+                                    if icon_button(ui, "✕", &format!("Delete {}", t.title)).clicked() {
                                         delete_id = Some(t.id);
                                     }
                                     if let Some(rec) = &t.recur {
@@ -1118,8 +1115,8 @@ impl App {
                                         }
                                     }
                                     ui.horizontal(|ui| {
-                                        ui.add(egui::TextEdit::singleline(&mut self.tasks_ui.new_subtask).hint_text("Add subtask…").desired_width(220.0));
-                                        if ui.small_button("+ Subtask").clicked() && !self.tasks_ui.new_subtask.trim().is_empty() {
+                                        ui.add(field(&mut self.tasks_ui.new_subtask, "Add subtask…").desired_width(220.0));
+                                        if ui.button("+ Subtask").clicked() && !self.tasks_ui.new_subtask.trim().is_empty() {
                                             add_sub = Some((t.id, self.tasks_ui.new_subtask.trim().to_string()));
                                             self.tasks_ui.new_subtask.clear();
                                         }
@@ -1130,7 +1127,7 @@ impl App {
                     });
                 }
                 TaskViewMode::Board => {
-                    let col_w = ((w - 28.0) / 3.0 - 12.0).max(220.0);
+                    let col_w = (w - 16.0 - 5.0 * ui.spacing().item_spacing.x) / 3.0 - 30.0;
                     ui.horizontal_top(|ui| {
                         for (status_idx, col_title) in [(0u8, "To Do"), (1u8, "In Progress"), (2u8, "Done")] {
                             vpanel(ui, |ui| {
@@ -1143,7 +1140,7 @@ impl App {
                                         .stroke(Stroke::new(1.0_f32, card_border()))
                                         .inner_margin(egui::Margin::same(8))
                                         .show(ui, |ui| {
-                                            ui.set_width(col_w - 20.0);
+                                            ui.set_width(col_w - 18.0);
                                             ui.horizontal(|ui| {
                                                 badge(ui, &format!("P{}", t.priority), prio_col(t.priority));
                                                 ui.label(RichText::new(format!("#{}", t.project)).size(11.0).color(accent()));
@@ -1153,17 +1150,17 @@ impl App {
                                                 ui.label(RichText::new(format!("Due {due}")).size(11.0).color(text_faint()));
                                             }
                                             ui.horizontal(|ui| {
-                                                if status_idx > 0 && ui.small_button("◀").clicked() {
+                                                if status_idx > 0 && icon_button(ui, "◀", "Move back a column").clicked() {
                                                     set_status = Some((t.id, status_idx - 1));
                                                 }
-                                                if status_idx < 2 && ui.small_button("▶").clicked() {
+                                                if status_idx < 2 && icon_button(ui, "▶", "Move on a column").clicked() {
                                                     if status_idx == 1 {
                                                         complete_id = Some(t.id);
                                                     } else {
                                                         set_status = Some((t.id, status_idx + 1));
                                                     }
                                                 }
-                                                if ui.small_button("✕").clicked() {
+                                                if icon_button(ui, "✕", &format!("Delete {}", t.title)).clicked() {
                                                     delete_id = Some(t.id);
                                                 }
                                             });

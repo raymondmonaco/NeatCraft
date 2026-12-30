@@ -690,31 +690,31 @@ impl MapView {
                 self.anchor = pointer.map(|p| p - rect.center()).unwrap_or_default();
                 self.zoom_goal = (self.zoom_goal + dz).clamp(MIN_ZOOM, MAX_ZOOM);
             }
-            if ui.memory(|m| m.focused().is_none()) {
-                let mut pan = egui::Vec2::ZERO;
-                let mut dz = 0.0;
-                ui.input(|i| {
-                    use egui::Key::*;
-                    for (k, v) in [(ArrowLeft, vec2(-1.0, 0.0)), (ArrowRight, vec2(1.0, 0.0)), (ArrowUp, vec2(0.0, -1.0)), (ArrowDown, vec2(0.0, 1.0))] {
-                        if i.key_pressed(k) {
-                            pan += v * 120.0;
-                        }
+        }
+        if response_wants_keys(ui, resp) {
+            let mut pan = egui::Vec2::ZERO;
+            let mut dz = 0.0;
+            ui.input(|i| {
+                use egui::Key::*;
+                for (k, v) in [(ArrowLeft, vec2(-1.0, 0.0)), (ArrowRight, vec2(1.0, 0.0)), (ArrowUp, vec2(0.0, -1.0)), (ArrowDown, vec2(0.0, 1.0))] {
+                    if i.key_pressed(k) {
+                        pan += v * 120.0;
                     }
-                    if i.key_pressed(Plus) || i.key_pressed(Equals) {
-                        dz += 1.0;
-                    }
-                    if i.key_pressed(Minus) {
-                        dz -= 1.0;
-                    }
-                });
-                if pan != egui::Vec2::ZERO {
-                    let from = self.pan_goal.unwrap_or((self.cx, self.cy));
-                    self.pan_goal = Some((from.0 + pan.x as f64 / self.scale(), from.1 + pan.y as f64 / self.scale()));
-                    self.dragged = true;
                 }
-                if dz != 0.0 {
-                    self.zoom_by(dz);
+                if i.key_pressed(Plus) || i.key_pressed(Equals) {
+                    dz += 1.0;
                 }
+                if i.key_pressed(Minus) {
+                    dz -= 1.0;
+                }
+            });
+            if pan != egui::Vec2::ZERO {
+                let from = self.pan_goal.unwrap_or((self.cx, self.cy));
+                self.pan_goal = Some((from.0 + pan.x as f64 / self.scale(), from.1 + pan.y as f64 / self.scale()));
+                self.dragged = true;
+            }
+            if dz != 0.0 {
+                self.zoom_by(dz);
             }
         }
         if resp.double_clicked() {
@@ -725,7 +725,7 @@ impl MapView {
 
     fn animate(&mut self, ctx: &egui::Context, rect: Rect) {
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
-        let ease = 1.0 - (-dt * 12.0).exp();
+        let ease = if crate::theme::reduce_motion() { 1.0 } else { 1.0 - (-dt * 12.0).exp() };
         let mut moving = false;
         if (self.zoom_goal - self.zoom).abs() > 1e-3 {
             let before = self.scale();
@@ -767,6 +767,8 @@ impl MapView {
     pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect) -> MapFrame {
         let ctx = ui.ctx().clone();
         let response = ui.interact(rect, ui.id().with("map_view"), Sense::click_and_drag());
+        crate::theme::name_field(&response, "Map. The arrow keys move it, plus and minus zoom.");
+        crate::theme::keep_arrows(ui, &response);
         self.handle_input(ui, rect, &response);
         self.animate(&ctx, rect);
         self.tiles.begin(&ctx);
@@ -851,6 +853,11 @@ impl MapView {
     }
 }
 
+/// The keys go to a map the keyboard is on, or to the one under the pointer when nothing else has them.
+fn response_wants_keys(ui: &egui::Ui, resp: &egui::Response) -> bool {
+    !ui.input(|i| i.modifiers.command) && (resp.has_focus() || resp.hovered() && ui.memory(|m| m.focused().is_none()))
+}
+
 fn response_grabbing(r: &egui::Response) -> bool {
     r.dragged()
 }
@@ -873,7 +880,8 @@ pub fn map_text(frame: &MapFrame, at: Pos2, align: Align2, text: &str, size: f32
 /// Makes an area over the map its own: clicks, drags and scrolling there don't reach the map.
 /// Call it before adding the panel's widgets.
 pub fn shield(ui: &egui::Ui, rect: Rect, id: &str) {
-    ui.interact(rect, ui.id().with(id), Sense::click_and_drag());
+    // Not `click_and_drag()`, which would make an empty stop for the keyboard
+    ui.interact(rect, ui.id().with(id), Sense::CLICK | Sense::DRAG);
 }
 
 /// Zoom buttons, scale bar and credits along the bottom right. `right_inset` leaves room for a
@@ -887,7 +895,8 @@ pub fn map_controls(ui: &mut egui::Ui, map: &mut MapView, frame: &MapFrame, righ
     ui.painter().rect_stroke(stack, CornerRadius::same(8), Stroke::new(1.0_f32, line), StrokeKind::Inside);
     for (i, (sign, tip)) in [("+", "Zoom in"), ("−", "Zoom out")].into_iter().enumerate() {
         let r = Rect::from_min_size(stack.min + vec2(0.0, 34.0 * i as f32), vec2(34.0, 34.0));
-        let b = ui.interact(r, ui.id().with(("map_zoom", i)), Sense::click()).on_hover_text(tip);
+        let b = ui.interact(r, ui.id().with(("map_zoom", i)), Sense::click()).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let b = crate::theme::named(b, egui::WidgetType::Button, tip);
         if b.hovered() {
             ui.painter().rect_filled(r.shrink(3.0), CornerRadius::same(6), crate::theme::subtle_hover());
         }
@@ -907,7 +916,7 @@ pub fn map_controls(ui: &mut egui::Ui, map: &mut MapView, frame: &MapFrame, righ
     let c = if dark { Color32::from_rgb(200, 210, 224) } else { Color32::from_rgb(60, 66, 80) };
     let y = rect.bottom() - 24.0;
     let credit = if credit.is_empty() { map.style.credit().to_string() } else { format!("{credit} · Map: {}", map.style.credit()) };
-    let cg = frame.painter.layout_no_wrap(credit, FontId::proportional(9.5), c);
+    let cg = frame.painter.layout_no_wrap(credit, FontId::proportional(10.0), c);
     let back = if dark { Color32::from_black_alpha(130) } else { Color32::from_white_alpha(190) };
     let cr = Rect::from_min_max(pos2(right - cg.size().x - 6.0, rect.bottom() - 18.0), pos2(right + 6.0, rect.bottom() - 3.0));
     frame.painter.rect_filled(cr, CornerRadius::same(4), back);
