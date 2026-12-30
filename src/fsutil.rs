@@ -182,7 +182,8 @@ pub fn walk_files(
                     f(&p, &md);
                     continue;
                 }
-                if name == "Library" && dir == home() {
+                // Apps keep their own files here. Removing a "duplicate" from it breaks the app.
+                if (name == "Library" || name == "AppData") && dir == home() {
                     continue;
                 }
                 stack.push(p);

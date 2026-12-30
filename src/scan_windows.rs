@@ -241,7 +241,7 @@ fn scan_startup(job: &Shared) -> ScanOutput {
 fn scan_services(job: &Shared) -> ScanOutput {
     set(job, 0.15, "Looking at services apps added…");
     let mut services = Group::new("Services Apps Added", "Start with Windows. Turning one off stops it and sets it to start only when needed (needs administrator).");
-    for s in list("$w=$env:SystemRoot; foreach($s in Get-CimInstance Win32_Service -Filter \"StartMode='Auto'\"){ if($s.PathName -and $s.PathName.Trim('\"') -notlike ($w+'\\*')){ $o+=[pscustomobject]@{name=$s.Name;label=$s.DisplayName;cmd=$s.PathName;state=$s.State} } }") {
+    for s in list("$w=$env:SystemRoot; foreach($s in Get-CimInstance Win32_Service -Filter \"StartMode='Auto'\"){ if($s.PathName -and $s.PathName.Trim('\"') -notlike ($w+'\\*') -and $s.PathName -notlike '*\\Microsoft\\Windows Defender\\*'){ $o+=[pscustomobject]@{name=$s.Name;label=$s.DisplayName;cmd=$s.PathName;state=$s.State} } }") {
         let name = q(text(&s, "name"));
         let action = Action::Admin(format!("Stop-Service -Name {name} -Force -ErrorAction SilentlyContinue; Set-Service -Name {name} -StartupType Manual -ErrorAction Stop"));
         let mut it = Item::task(text(&s, "label"), &format!("{} · {}", text(&s, "state"), text(&s, "cmd")), action, false, "");
