@@ -338,6 +338,12 @@ impl App {
                     self.weather_ui.layers_drawer_open = true;
                     crate::ui_weather::WeatherTab::Radar
                 }
+                "flights" => crate::ui_weather::WeatherTab::Flights,
+                // `weather:flights:DAL123` opens a flight wherever it is.
+                r if r.starts_with("flights:") => {
+                    self.weather_ui.flights.find(&r["flights:".len()..]);
+                    crate::ui_weather::WeatherTab::Flights
+                }
                 "alerts" | "spc" | "nhc" => crate::ui_weather::WeatherTab::Alerts,
                 "models" | "soundings" => crate::ui_weather::WeatherTab::Models,
                 "ground" | "aviation" | "space" => crate::ui_weather::WeatherTab::Ground,
