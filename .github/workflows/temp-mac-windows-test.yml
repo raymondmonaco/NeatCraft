@@ -2,6 +2,7 @@ name: Temporary Mac and Windows test
 on:
   push:
     branches: [claude/project-thread-jw3grr]
+    paths: [.github/workflows/temp-mac-windows-test.yml, src/**]
 permissions:
   contents: read
 jobs:
@@ -73,6 +74,7 @@ jobs:
           [IO.File]::WriteAllBytes("$env:LOCALAPPDATA\Temp\nctest\blob.bin", (New-Object byte[] 5000000))
           (Get-Item "$env:LOCALAPPDATA\Temp\nctest\blob.bin").LastWriteTime = (Get-Date).AddDays(-30)
           (Get-Item "$env:LOCALAPPDATA\Temp\nctest").LastWriteTime = (Get-Date).AddDays(-30)
+          if (!(Test-Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')) { New-Item 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' | Out-Null }
           New-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name NCTest -Value '"C:\missing\nctest.exe" -x' -Force
           [IO.File]::WriteAllBytes("$env:USERPROFILE\nctest-bin.bin", (New-Object byte[] 1000000))
           Add-Type -AssemblyName Microsoft.VisualBasic

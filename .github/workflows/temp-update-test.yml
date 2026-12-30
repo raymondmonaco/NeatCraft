@@ -1,0 +1,68 @@
+name: Temporary update and watch zone test
+on:
+  push:
+    branches: [claude/project-thread-jw3grr]
+    paths: [.github/workflows/temp-update-test.yml, .github/temp/**, src/**]
+permissions:
+  contents: read
+jobs:
+  mac-update:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build
+      - run: |
+          sed -i '' '1,5s/^version = .*/version = "0.1.1"/' Cargo.toml
+          bash packaging/macos/build-macos.sh
+      - run: bash .github/temp/update-mac.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-update-shots, path: shots-out }
+  windows-update:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          choco install nsis -y | Select-Object -Last 3
+          $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
+          (Get-Content Cargo.toml) -replace '^version = "0.1.0"', 'version = "0.1.1"' | Set-Content Cargo.toml
+          ./packaging/windows/build-windows.ps1
+          gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D mesa
+          7z x (Get-Item mesa/*.7z).FullName -omesa/x | Out-Null
+      - shell: pwsh
+        run: |
+          $feed = Start-Process python -ArgumentList '.github/temp/feed.py', 'dist/windows', '0.1.1' -PassThru -NoNewWindow; Start-Sleep 3
+          ./.github/temp/update-windows.ps1 -Kind portable; $a = $LASTEXITCODE
+          ./.github/temp/update-windows.ps1 -Kind setup; $b = $LASTEXITCODE
+          Stop-Process $feed.Id; "portable $a, setup $b"; if ($a -or $b) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-update-shots, path: shots-out }
+  zone:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build
+      - if: runner.os == 'Windows'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D mesa
+          7z x mesa/*.7z -omesa/x > /dev/null
+          cp mesa/x/x64/opengl32.dll mesa/x/x64/libgallium_wgl.dll target/debug/
+      - shell: bash
+        env: { GALLIUM_DRIVER: llvmpipe }
+        run: bash .github/temp/zone.sh target/debug/neatcraft
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "zone-${{ matrix.os }}", path: shots-out }
