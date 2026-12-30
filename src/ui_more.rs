@@ -619,7 +619,7 @@ impl App {
                 match crate::sync::sync_now(&mut self.p, std::path::Path::new(&dir)) {
                     Ok(rep) => {
                         self.dirty = true;
-                        self.toast(format!("Cross-device sync active ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, if rep.vault_synced { ", Vault synced" } else { "" }));
+                        self.toast(format!("Cross-device sync active ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, match &rep.vault_problem { Some(p) => format!(". {p}"), None if rep.vault_synced => ", Vault synced".into(), None => String::new() }));
                     }
                     Err(e) => self.toast(e),
                 }
@@ -642,7 +642,7 @@ impl App {
                     Ok(rep) => {
                         crate::theme::set_accent(self.p.settings.theme_accent);
                         self.dirty = true;
-                        self.toast(format!("Synced across devices ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, if rep.vault_synced { ", Vault synced" } else { "" }));
+                        self.toast(format!("Synced across devices ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, match &rep.vault_problem { Some(p) => format!(". {p}"), None if rep.vault_synced => ", Vault synced".into(), None => String::new() }));
                     }
                     Err(e) => self.toast(e),
                 }

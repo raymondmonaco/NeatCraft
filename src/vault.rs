@@ -41,8 +41,13 @@ pub struct VaultEnvelope {
     pub passwordless: bool,
     #[serde(default)]
     pub biometric_enabled: bool,
-    #[serde(default)]
+    /// Only read, from vaults saved by 0.1.0. It lives inside the encrypted data now, because out
+    /// here anyone could read it or switch it off.
+    #[serde(default, skip_serializing)]
     pub travel_mode: bool,
+    /// When this copy was saved, in milliseconds. 0 in vaults from 0.1.0.
+    #[serde(default)]
+    pub saved_ms: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -225,6 +230,7 @@ pub struct VaultData {
     pub audit_log: Vec<AuditEvent>,
     pub sync_folder: String,
     pub last_sync_ts: Option<i64>,
+    pub travel_mode: bool,
 }
 
 impl Default for VaultData {
@@ -260,11 +266,47 @@ impl Default for VaultData {
             audit_log: vec![],
             sync_folder: String::new(),
             last_sync_ts: None,
+            travel_mode: false,
         }
     }
 }
 
 impl VaultData {
+    /// Without what Travel Mode hides and, when `device_failed`, without business vaults.
+    pub fn visible(&self, device_failed: bool) -> VaultData {
+        let mut d = self.clone();
+        d.vaults.retain(|v| !self.travel_mode || v.safe_for_travel);
+        let open: Vec<&str> = d.vaults.iter().filter(|v| !(device_failed && v.business_protected)).map(|v| v.id.as_str()).collect();
+        d.items.retain(|i| open.contains(&i.vault_id.as_str()));
+        d
+    }
+
+    /// Takes in what another device added or changed. The newer version of an item wins.
+    pub fn merge_from(&mut self, other: VaultData) {
+        for v in other.vaults {
+            if !self.vaults.iter().any(|x| x.id == v.id) {
+                self.vaults.push(v);
+            }
+        }
+        for i in other.items {
+            match self.items.iter_mut().find(|x| x.id == i.id) {
+                Some(mine) if i.updated_ts > mine.updated_ts => *mine = i,
+                Some(_) => {}
+                None => self.items.push(i),
+            }
+        }
+        for m in other.monitored_emails {
+            if self.monitored_emails.len() < 5 && !self.monitored_emails.iter().any(|x| x.email.eq_ignore_ascii_case(&m.email)) {
+                self.monitored_emails.push(m);
+            }
+        }
+    }
+
+    /// Whether the policy asks for a healthy device and this one isn't.
+    pub fn device_blocked(&self, checks: &[DeviceCheck]) -> bool {
+        self.policy.enforce_device_trust && checks.iter().any(|c| c.required_by_policy && !c.passed)
+    }
+
     pub fn log(&mut self, action: &str, detail: impl Into<String>) {
         self.audit_log.insert(
             0,
@@ -302,8 +344,32 @@ pub fn read_envelope(path: &Path) -> Result<VaultEnvelope, String> {
 fn rand_bytes(n: usize) -> Vec<u8> {
     let rng = SystemRandom::new();
     let mut b = vec![0u8; n];
-    let _ = rng.fill(&mut b);
+    // Carrying on without randomness would mean keys made of zeros
+    rng.fill(&mut b).expect("this computer's random number generator failed");
     b
+}
+
+pub fn new_salt() -> Vec<u8> {
+    rand_bytes(32)
+}
+
+pub fn new_key() -> [u8; 32] {
+    let mut k = [0u8; 32];
+    k.copy_from_slice(&rand_bytes(32));
+    k
+}
+
+/// A random number below `n`, each equally likely.
+fn rand_index(n: usize) -> usize {
+    let n = n as u32;
+    let limit = u32::MAX - u32::MAX % n;
+    loop {
+        let b = rand_bytes(4);
+        let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if v < limit {
+            return (v % n) as usize;
+        }
+    }
 }
 
 pub fn random_id() -> String {
@@ -354,7 +420,6 @@ pub fn encrypt_vault(
     salt: &[u8],
     passwordless: bool,
     biometric_enabled: bool,
-    travel_mode: bool,
 ) -> Result<VaultEnvelope, String> {
     let plaintext = serde_json::to_vec(data).map_err(|e| e.to_string())?;
     let nonce_bytes = rand_bytes(12);
@@ -372,7 +437,8 @@ pub fn encrypt_vault(
         secret_key_hint: secret_key_hint(&data.secret_key),
         passwordless,
         biometric_enabled,
-        travel_mode,
+        travel_mode: false,
+        saved_ms: chrono::Utc::now().timestamp_millis(),
     })
 }
 
@@ -385,18 +451,33 @@ pub fn decrypt_vault(env: &VaultEnvelope, key: &[u8; 32]) -> Result<VaultData, S
     let pt = lsk
         .open_in_place(nonce, Aad::from(b"neatcraft-vault-v1"), &mut ct)
         .map_err(|_| "Incorrect master password or Secret Key.")?;
-    serde_json::from_slice(pt).map_err(|e| format!("Corrupt vault payload: {e}"))
+    let mut data: VaultData = serde_json::from_slice(pt).map_err(|e| format!("Corrupt vault payload: {e}"))?;
+    ct.zeroize();
+    data.travel_mode |= env.travel_mode;
+    Ok(data)
 }
 
 pub fn save_envelope(path: &Path, env: &VaultEnvelope) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     let json = serde_json::to_string_pretty(env).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("ncvault.tmp");
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::fsutil::write_atomic(path, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Saves the key for device unlock and reads it back. A passwordless vault has no other way in,
+/// so a key that wasn't really kept would lose everything in it.
+pub fn keep_key(key: &[u8; 32]) -> Result<(), String> {
+    store_key_in_keychain(key)?;
+    if stored_key()? == *key {
+        Ok(())
+    } else {
+        Err("The unlock key could not be saved on this device.".into())
+    }
+}
+
+fn key_from_b64(b64: &str) -> Result<[u8; 32], String> {
+    let mut bytes = B64.decode(b64.trim()).map_err(|_| "The saved unlock key is damaged.")?;
+    let k: [u8; 32] = bytes.as_slice().try_into().map_err(|_| "The saved unlock key is damaged.")?;
+    bytes.zeroize();
+    Ok(k)
 }
 
 // ------------------------------------------------------------ Touch ID / macOS Keychain Unlock
@@ -404,29 +485,24 @@ pub fn save_envelope(path: &Path, env: &VaultEnvelope) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
     let b64 = B64.encode(key);
-    let st = crate::fsutil::command("security")
-        .args(["add-generic-password", "-a", "neatcraft-vault", "-s", KEYCHAIN_SERVICE, "-w", &b64, "-U"])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err("Could not store unlock key in macOS Keychain.".into())
-    }
+    // Typed into `security` rather than given as an argument, which other programs could read
+    crate::fsutil::run_with_input("security", &["-i"], &format!("add-generic-password -a neatcraft-vault -s {KEYCHAIN_SERVICE} -w {b64} -U\n"))
+        .map(|_| ())
+        .map_err(|_| "Could not store unlock key in macOS Keychain.".into())
 }
 
 #[cfg(target_os = "windows")]
 pub fn store_key_in_keychain(key: &[u8; 32]) -> Result<(), String> {
     let b64 = B64.encode(key);
     let dst = vault_path().with_extension("dpapi");
-    let dst_s = dst.to_string_lossy().replace('\'', "''");
+    let dst_s = crate::fsutil::ps_quote(&dst.to_string_lossy());
     let ps = format!(
-        "Add-Type -AssemblyName System.Security; \
-         $raw = [System.Convert]::FromBase64String('{b64}'); \
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; \
+         $raw = [System.Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); \
          $enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); \
-         [System.IO.File]::WriteAllBytes('{dst_s}', $enc)"
+         [System.IO.File]::WriteAllBytes({dst_s}, $enc)"
     );
-    crate::fsutil::run_any("powershell", &["-NoProfile", "-Command", &ps]).map(|_| ())
+    crate::fsutil::powershell_with_input(&ps, &b64).map(|_| ())
 }
 
 #[cfg(target_os = "linux")]
@@ -478,6 +554,11 @@ exit(ok ? 0 : 1)
     if !auth.success() {
         return Err("Touch ID / biometric authentication was cancelled.".into());
     }
+    stored_key()
+}
+
+#[cfg(target_os = "macos")]
+fn stored_key() -> Result<[u8; 32], String> {
     let out = crate::fsutil::command("security")
         .args(["find-generic-password", "-a", "neatcraft-vault", "-s", KEYCHAIN_SERVICE, "-w"])
         .output()
@@ -485,54 +566,39 @@ exit(ok ? 0 : 1)
     if !out.status.success() {
         return Err("No saved biometric unlock key found in Keychain. Unlock with your Master Password + Secret Key once to enable Touch ID.".into());
     }
-    let b64 = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let bytes = B64.decode(b64).map_err(|_| "Corrupt Keychain key")?;
-    if bytes.len() != 32 {
-        return Err("Invalid key length in Keychain.".into());
-    }
-    let mut k = [0u8; 32];
-    k.copy_from_slice(&bytes);
-    Ok(k)
+    key_from_b64(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
+    stored_key()
 }
 
 #[cfg(target_os = "windows")]
-pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
+fn stored_key() -> Result<[u8; 32], String> {
     let src = vault_path().with_extension("dpapi");
     if !src.exists() {
         return Err("No Windows DPAPI unlock key found yet. Unlock once with your Master Password + Secret Key.".into());
     }
-    let src_s = src.to_string_lossy().replace('\'', "''");
+    let src_s = crate::fsutil::ps_quote(&src.to_string_lossy());
     let ps = format!(
-        "Add-Type -AssemblyName System.Security; \
-         $enc = [System.IO.File]::ReadAllBytes('{src_s}'); \
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; \
+         $enc = [System.IO.File]::ReadAllBytes({src_s}); \
          $raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); \
          [System.Convert]::ToBase64String($raw)"
     );
-    let b64 = crate::fsutil::run_any("powershell", &["-NoProfile", "-Command", &ps])?;
-    let bytes = B64.decode(b64.trim()).map_err(|_| "Corrupt Windows DPAPI key")?;
-    if bytes.len() != 32 {
-        return Err("Invalid DPAPI key length.".into());
-    }
-    let mut k = [0u8; 32];
-    k.copy_from_slice(&bytes);
-    Ok(k)
+    key_from_b64(crate::fsutil::powershell(&ps)?.trim_start_matches('\u{feff}'))
 }
 
 #[cfg(target_os = "linux")]
-pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
+fn stored_key() -> Result<[u8; 32], String> {
     let b64 = crate::fsutil::run("secret-tool", &["lookup", "service", KEYCHAIN_SERVICE, "account", "neatcraft-vault"])
         .ok_or_else(|| "No key in your login keyring yet. Unlock once with Master Password + Secret Key.".to_string())?;
-    let bytes = B64.decode(b64.trim()).map_err(|_| "Corrupt login keyring key")?;
-    if bytes.len() != 32 {
-        return Err("Invalid keyring key length.".into());
-    }
-    let mut k = [0u8; 32];
-    k.copy_from_slice(&bytes);
-    Ok(k)
+    key_from_b64(&b64)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-pub fn unlock_with_touch_id() -> Result<[u8; 32], String> {
+fn stored_key() -> Result<[u8; 32], String> {
     Err("Device keyring unlock unavailable.".into())
 }
 
@@ -583,64 +649,61 @@ pub fn totp_now(secret_b32: &str, now_unix: u64) -> Option<(String, u64)> {
 
 // ------------------------------------------------------------ Password & Passphrase Generator
 
-const WORDLIST: &[&str] = &[
-    "amber", "anchor", "atlas", "aurora", "beacon", "birch", "breeze", "canyon",
-    "cedar", "cipher", "cobalt", "comet", "compass", "copper", "coral", "crest",
-    "delta", "drift", "ember", "falcon", "fjord", "flint", "forest", "glacier",
-    "granite", "harbor", "horizon", "indigo", "island", "jasper", "kelp", "lantern",
-    "linden", "lunar", "maple", "marble", "meadow", "meteor", "nebula", "nickel",
-    "north", "oasis", "obsidian", "olive", "onyx", "orbit", "osprey", "pebble",
-    "phoenix", "pine", "planet", "prism", "quartz", "raven", "redwood", "ridge",
-    "river", "saffron", "sierra", "silver", "solstice", "spruce", "starlight", "summit",
-    "timber", "topaz", "tundra", "valley", "velvet", "verge", "voyage", "willow",
-];
+/// The EFF long word list: 7,776 words, so each random word adds 12.9 bits.
+/// https://www.eff.org/dice, Electronic Frontier Foundation, CC BY 3.0 US.
+fn wordlist() -> &'static [&'static str] {
+    static WORDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| include_str!("../assets/eff_large_wordlist.txt").lines().filter(|l| !l.is_empty()).collect())
+}
 
 pub fn generate_password(len: usize, upper: bool, lower: bool, digits: bool, symbols: bool, no_ambiguous: bool) -> String {
-    let mut pool = String::new();
-    if lower {
-        pool.push_str(if no_ambiguous { "abcdefghjkmnpqrstuvwxyz" } else { "abcdefghijklmnopqrstuvwxyz" });
+    let mut sets: Vec<Vec<char>> = Vec::new();
+    let mut add = |on: bool, all: &str, clear: &str| {
+        if on {
+            sets.push(if no_ambiguous { clear } else { all }.chars().collect());
+        }
+    };
+    add(lower, "abcdefghijklmnopqrstuvwxyz", "abcdefghjkmnpqrstuvwxyz");
+    add(upper, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "ABCDEFGHJKLMNPQRSTUVWXYZ");
+    add(digits, "0123456789", "23456789");
+    add(symbols, "!@#$%^&*()-_=+[]{}?", "!@#$%^&*()-_=+[]{}?");
+    if sets.is_empty() {
+        sets.push("abcdefghjkmnpqrstuvwxyz23456789".chars().collect());
     }
-    if upper {
-        pool.push_str(if no_ambiguous { "ABCDEFGHJKLMNPQRSTUVWXYZ" } else { "ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
+    let pool: Vec<char> = sets.iter().flatten().copied().collect();
+    let len = len.clamp(8, 64);
+    // Drawing again until every chosen kind appears keeps the result evenly random
+    loop {
+        let pw: String = (0..len).map(|_| pool[rand_index(pool.len())]).collect();
+        if sets.iter().all(|set| pw.chars().any(|c| set.contains(&c))) {
+            return pw;
+        }
     }
-    if digits {
-        pool.push_str(if no_ambiguous { "23456789" } else { "0123456789" });
-    }
-    if symbols {
-        pool.push_str("!@#$%^&*()-_=+[]{}?");
-    }
-    if pool.is_empty() {
-        pool.push_str("abcdefghjkmnpqrstuvwxyz23456789");
-    }
-    let chars: Vec<char> = pool.chars().collect();
-    let rnd = rand_bytes(len.clamp(8, 64));
-    rnd.iter().map(|b| chars[(*b as usize) % chars.len()]).collect()
 }
 
 pub fn generate_passphrase(words: usize, sep: &str, capitalize: bool, add_number: bool) -> String {
-    let count = words.clamp(3, 8);
-    let rnd = rand_bytes(count + 2);
-    let mut parts: Vec<String> = (0..count)
-        .map(|i| {
-            let w = WORDLIST[(rnd[i] as usize) % WORDLIST.len()];
-            if capitalize {
-                let mut cs = w.chars();
-                match cs.next() {
-                    Some(c) => format!("{}{}", c.to_uppercase(), cs.as_str()),
-                    None => String::new(),
-                }
-            } else {
-                w.to_string()
+    let list = wordlist();
+    let mut parts: Vec<String> = (0..words.clamp(3, 8))
+        .map(|_| {
+            let w = list[rand_index(list.len())];
+            match (capitalize, w.split_at(1)) {
+                (true, (first, rest)) => format!("{}{rest}", first.to_uppercase()),
+                _ => w.to_string(),
             }
         })
         .collect();
     if add_number {
-        let num = ((rnd[count] as u16) % 90) + 10;
         if let Some(last) = parts.last_mut() {
-            last.push_str(&num.to_string());
+            last.push_str(&(10 + rand_index(90)).to_string());
         }
     }
     parts.join(sep)
+}
+
+/// How hard a generated passphrase is to guess when the attacker knows how it was made. Counting
+/// its letters, as `password_entropy_bits` does, would claim about twice as much.
+pub fn passphrase_entropy_bits(words: usize, add_number: bool) -> f64 {
+    words.clamp(3, 8) as f64 * (wordlist().len() as f64).log2() + if add_number { 90f64.log2() } else { 0.0 }
 }
 
 pub fn password_entropy_bits(pw: &str) -> f64 {
@@ -759,9 +822,30 @@ fn levenshtein(a: &str, b: &str) -> usize {
 pub fn extract_host(url: &str) -> String {
     let s = url.trim().to_lowercase();
     let s = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(&s);
-    let host = s.split('/').next().unwrap_or("");
-    let host = host.split('@').last().unwrap_or(host);
-    host.split(':').next().unwrap_or("").trim_start_matches("www.").to_string()
+    // Browsers end the host at any of these, so "https://evil.com?@google.com" is evil.com
+    let host = s.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or("").trim_end_matches('.');
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// Whether an address that isn't the brand's own uses its name. Short names count only at the
+/// start of a word, so "pineapple.com" and "purchase.com" are fine.
+fn names_brand(host: &str, stem: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    // These two really do own their name in each country, such as amazon.de and google.co.uk
+    if matches!(stem, "amazon" | "google") && labels.last().is_some_and(|l| l.len() == 2) {
+        let second = labels.len() >= 3 && matches!(labels[labels.len() - 2], "co" | "com");
+        let at = labels.len().checked_sub(if second { 3 } else { 2 });
+        if at.is_some_and(|i| labels[i] == stem) {
+            return false;
+        }
+    }
+    if stem.len() > 6 {
+        host.contains(stem)
+    } else {
+        host.split(['.', '-']).any(|w| w.starts_with(stem))
+    }
 }
 
 pub fn analyze_phishing_url(url: &str, known_vault_hosts: &[String]) -> Vec<String> {
@@ -774,7 +858,8 @@ pub fn analyze_phishing_url(url: &str, known_vault_hosts: &[String]) -> Vec<Stri
     if low.starts_with("http://") && !low.contains("localhost") && !low.contains("127.0.0.1") {
         warnings.push("Unencrypted HTTP login URL — credentials sent in plaintext.".into());
     }
-    if raw.contains('@') && (low.starts_with("http://") || low.starts_with("https://")) {
+    let before_path = low.trim_start_matches("https://").trim_start_matches("http://").split(['/', '?', '#']).next().unwrap_or("");
+    if before_path.contains('@') && (low.starts_with("http://") || low.starts_with("https://")) {
         warnings.push("Contains '@' credential redirect trick often used in phishing links.".into());
     }
     let host = extract_host(raw);
@@ -801,7 +886,7 @@ pub fn analyze_phishing_url(url: &str, known_vault_hosts: &[String]) -> Vec<Stri
     for &b in &brands {
         let stem = b.split('.').next().unwrap_or(b);
         if reg_domain != b {
-            if host.contains(stem) && !reg_domain.ends_with(b) {
+            if names_brand(&host, stem) {
                 warnings.push(format!("Lookalike / subdomain spoofing suspected (references '{stem}' on '{reg_domain}')."));
                 break;
             }
@@ -906,6 +991,12 @@ pub struct DeviceCheck {
     pub required_by_policy: bool,
 }
 
+/// Reads `ufw status` and `firewall-cmd --state`. "inactive" and "not running" hold the good words.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_firewall_on(ufw: &str, firewalld: &str) -> bool {
+    ufw.lines().any(|l| l.trim().eq_ignore_ascii_case("status: active")) || firewalld.trim().eq_ignore_ascii_case("running")
+}
+
 pub fn run_device_health_checks(policy: &GovernancePolicy) -> Vec<DeviceCheck> {
     let mut out = Vec::new();
     #[cfg(target_os = "macos")]
@@ -974,7 +1065,7 @@ pub fn run_device_health_checks(policy: &GovernancePolicy) -> Vec<DeviceCheck> {
         });
         let ufw = crate::fsutil::run("ufw", &["status"]).unwrap_or_default();
         let fwd = crate::fsutil::run("firewall-cmd", &["--state"]).unwrap_or_default();
-        let fw_ok = ufw.to_lowercase().contains("active") || fwd.to_lowercase().contains("running");
+        let fw_ok = linux_firewall_on(&ufw, &fwd);
         out.push(DeviceCheck {
             name: "Firewall (UFW / firewalld)".into(),
             passed: fw_ok,
@@ -987,14 +1078,36 @@ pub fn run_device_health_checks(policy: &GovernancePolicy) -> Vec<DeviceCheck> {
 
 // ------------------------------------------------------------ Expiring Zero-Knowledge Share Link (Self-Contained HTML!)
 
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+/// The words in a share passcode. Whoever gets hold of the file can guess on their own computers
+/// for as long as they like, so this has to be as strong as a master password.
+const SHARE_WORDS: usize = 6;
+
 pub fn create_expiring_share_html(item: &VaultItem, hours_valid: u64) -> Result<(PathBuf, String), String> {
-    let passcode = generate_passphrase(3, "-", false, true);
+    let (html, passcode) = share_html(item, hours_valid)?;
+    let safe_name: String = item.title.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let dst = crate::fsutil::free_path(&crate::platform::desktop_dir(), &format!("NeatCraft-Share-{safe_name}.html"));
+    crate::fsutil::write_private(&dst, html.as_bytes()).map_err(|e| e.to_string())?;
+    Ok((dst, passcode))
+}
+
+fn share_html(item: &VaultItem, hours_valid: u64) -> Result<(String, String), String> {
+    let passcode = generate_passphrase(SHARE_WORDS, "-", false, false);
+    // The recipient needs the login, not the passwords it had before
+    let mut kind = item.kind.clone();
+    if let ItemKind::Login { history, breach_count, .. } = &mut kind {
+        history.clear();
+        *breach_count = None;
+    }
     let salt = rand_bytes(16);
     let nonce_b = rand_bytes(12);
     let mut key = [0u8; 32];
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
-        NonZeroU32::new(100_000).unwrap(),
+        NonZeroU32::new(PBKDF2_ITERS).unwrap(),
         &salt,
         passcode.as_bytes(),
         &mut key,
@@ -1005,7 +1118,7 @@ pub fn create_expiring_share_html(item: &VaultItem, hours_valid: u64) -> Result<
         "type": item.kind.type_label(),
         "expires_ts": expires_ts,
         "notes": item.notes,
-        "kind": item.kind,
+        "kind": kind,
     });
     let mut pt = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
     let lsk = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).map_err(|_| "Key error")?);
@@ -1034,8 +1147,8 @@ async function unlock(){{
   const err=document.getElementById('err');
   if(Math.floor(Date.now()/1000)>EXP){{err.textContent='This share link has expired.';return;}}
   try{{
-    const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(document.getElementById('pw').value),'PBKDF2',false,['deriveKey']);
-    const k=await crypto.subtle.deriveKey({{name:'PBKDF2',salt:b64u(SALT),iterations:100000,hash:'SHA-256'}},km,{{name:'AES-GCM',length:256}},false,['decrypt']);
+    const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(document.getElementById('pw').value.trim()),'PBKDF2',false,['deriveKey']);
+    const k=await crypto.subtle.deriveKey({{name:'PBKDF2',salt:b64u(SALT),iterations:{PBKDF2_ITERS},hash:'SHA-256'}},km,{{name:'AES-GCM',length:256}},false,['decrypt']);
     const pt=await crypto.subtle.decrypt({{name:'AES-GCM',iv:b64u(NONCE)}},k,b64u(CT));
     document.getElementById('gate').style.display='none';
     const o=document.getElementById('out'); o.style.display='block';
@@ -1043,12 +1156,9 @@ async function unlock(){{
   }}catch(e){{err.textContent='Incorrect passcode.';}}
 }}
 </script></body></html>"#,
-        item.title, item.title, exp_str
+        html_escape(&item.title), html_escape(&item.title), exp_str
     );
-    let safe_name: String = item.title.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let dst = crate::fsutil::hp(&format!("Desktop/NeatCraft-Share-{safe_name}.html"));
-    std::fs::write(&dst, html).map_err(|e| e.to_string())?;
-    Ok((dst, passcode))
+    Ok((html, passcode))
 }
 
 // ------------------------------------------------------------ Emergency Kit HTML Export
@@ -1069,8 +1179,8 @@ pub fn export_emergency_kit(secret_key: &str) -> Result<PathBuf, String> {
 <button onclick="window.print()" style="background:#378ef0;color:#fff;border:none;border-radius:5px;padding:10px 18px;cursor:pointer;">Print Emergency Kit</button>
 </div></body></html>"#
     );
-    let dst = crate::fsutil::hp("Desktop/NeatCraft-Emergency-Kit.html");
-    std::fs::write(&dst, html).map_err(|e| e.to_string())?;
+    let dst = crate::fsutil::free_path(&crate::platform::desktop_dir(), "NeatCraft-Emergency-Kit.html");
+    crate::fsutil::write_private(&dst, html.as_bytes()).map_err(|e| e.to_string())?;
     crate::fsutil::open_path(&dst);
     Ok(dst)
 }
@@ -1079,26 +1189,32 @@ pub fn export_emergency_kit(secret_key: &str) -> Result<PathBuf, String> {
 
 pub fn import_csv_logins(csv: &str, vault_id: &str) -> Vec<VaultItem> {
     let mut out = Vec::new();
-    let mut lines = csv.lines();
-    let Some(header) = lines.next() else { return out };
-    let cols: Vec<String> = header.split(',').map(|s| s.trim().trim_matches('"').to_lowercase()).collect();
-    let find = |names: &[&str]| cols.iter().position(|c| names.iter().any(|n| c.contains(n)));
-    let i_title = find(&["title", "name"]).unwrap_or(0);
-    let i_url = find(&["url", "website", "origin"]).unwrap_or(1);
-    let i_user = find(&["user", "login", "email"]).unwrap_or(2);
-    let i_pass = find(&["pass"]).unwrap_or(3);
-    let i_totp = find(&["otp", "totp", "2fa"]);
-    let i_note = find(&["note"]);
+    let mut rows = parse_csv(csv).into_iter();
+    let Some(header) = rows.next() else { return out };
+    let cols: Vec<String> = header.iter().map(|s| s.trim().trim_start_matches('\u{feff}').to_lowercase()).collect();
+    // Exact names first, in order of preference. Matching on part of a name alone would take
+    // Bitwarden's "login_uri" for the username and Firefox's "httpRealm" for nothing at all.
+    let find = |exact: &[&str], part: &[&str]| {
+        exact.iter().find_map(|n| cols.iter().position(|c| c == n)).or_else(|| cols.iter().position(|c| part.iter().any(|n| c.contains(n))))
+    };
+    let i_pass = find(&["password", "login_password"], &["pass"]);
+    let i_url = find(&["url", "login_uri", "website", "web site", "urls"], &["url", "uri", "website", "origin"]);
+    let i_user = find(&["username", "login_username", "user name", "user", "login", "email"], &["user", "email"]);
+    let i_title = find(&["title", "name", "account"], &["title"]);
+    let i_totp = find(&["totp", "login_totp", "otpauth", "otp", "otpurl", "otpsecret", "2fa"], &["otp", "2fa"]);
+    let i_note = find(&["notes", "note", "extra", "comments"], &["note"]);
+    // No header we know: the order the box above asks for
+    let known = i_pass.is_some();
+    let or = |i: Option<usize>, d: usize| if known { i } else { Some(d) };
+    let (i_title, i_url, i_user, i_pass) = (or(i_title, 0), or(i_url, 1), or(i_user, 2), or(i_pass, 3));
+    let first = if known { None } else { Some(header) };
     let now = crate::fsutil::now_secs();
-    for line in lines {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let fields = split_csv_line(line);
-        let get = |idx: usize| fields.get(idx).cloned().unwrap_or_default();
-        let title = get(i_title);
-        let url = get(i_url);
-        let username = get(i_user);
+    for fields in first.into_iter().chain(rows) {
+        let get = |idx: Option<usize>| idx.and_then(|i| fields.get(i)).cloned().unwrap_or_default();
+        let title = get(i_title).trim().to_string();
+        let url = get(i_url).trim().to_string();
+        let username = get(i_user).trim().to_string();
+        // Spaces around a password are part of it
         let password = get(i_pass);
         if title.is_empty() && url.is_empty() && username.is_empty() {
             continue;
@@ -1107,7 +1223,7 @@ pub fn import_csv_logins(csv: &str, vault_id: &str) -> Vec<VaultItem> {
             id: random_id(),
             vault_id: vault_id.to_string(),
             title: if title.is_empty() { extract_host(&url) } else { title },
-            notes: i_note.map(get).unwrap_or_default(),
+            notes: get(i_note),
             favorite: false,
             tags: vec!["imported".into()],
             created_ts: now,
@@ -1116,7 +1232,7 @@ pub fn import_csv_logins(csv: &str, vault_id: &str) -> Vec<VaultItem> {
                 username,
                 password,
                 url,
-                totp_secret: i_totp.map(get).unwrap_or_default(),
+                totp_secret: totp_from_import(&get(i_totp)),
                 history: vec![],
                 breach_count: None,
             },
@@ -1125,22 +1241,43 @@ pub fn import_csv_logins(csv: &str, vault_id: &str) -> Vec<VaultItem> {
     out
 }
 
-fn split_csv_line(line: &str) -> Vec<String> {
-    let mut res = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    for ch in line.chars() {
-        match ch {
-            '"' => in_q = !in_q,
-            ',' if !in_q => {
-                res.push(cur.trim().to_string());
-                cur.clear();
+/// Some apps export the whole `otpauth://` address rather than the secret in it.
+fn totp_from_import(s: &str) -> String {
+    let s = s.trim();
+    if s.to_lowercase().starts_with("otpauth:") {
+        let query = s.split_once('?').map(|x| x.1).unwrap_or("");
+        return query.split('&').find_map(|p| p.strip_prefix("secret=")).unwrap_or("").to_string();
+    }
+    s.to_string()
+}
+
+/// Splits CSV into rows. Quoted fields can hold commas, line breaks and doubled quotes.
+fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let (mut rows, mut row, mut cur, mut in_q) = (Vec::new(), Vec::new(), String::new(), false);
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if in_q && chars.peek() == Some(&'"') => {
+                chars.next();
+                cur.push('"');
             }
-            _ => cur.push(ch),
+            '"' if in_q => in_q = false,
+            '"' if cur.is_empty() => in_q = true,
+            ',' if !in_q => row.push(std::mem::take(&mut cur)),
+            '\r' if !in_q && chars.peek() == Some(&'\n') => {}
+            '\n' if !in_q => {
+                row.push(std::mem::take(&mut cur));
+                rows.push(std::mem::take(&mut row));
+            }
+            _ => cur.push(c),
         }
     }
-    res.push(cur.trim().to_string());
-    res
+    if !cur.is_empty() || !row.is_empty() {
+        row.push(cur);
+        rows.push(row);
+    }
+    rows.retain(|r| r.iter().any(|f| !f.trim().is_empty()));
+    rows
 }
 
 pub fn export_csv_logins(items: &[VaultItem]) -> String {
@@ -1166,7 +1303,7 @@ pub fn export_csv_logins(items: &[VaultItem]) -> String {
 
 #[cfg(target_os = "macos")]
 pub fn autofill_into_previous_app(username: &str, password: &str) -> Result<(), String> {
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let esc = crate::fsutil::applescript_escape;
     let u = esc(username);
     let p = esc(password);
     let script = format!(
@@ -1180,29 +1317,37 @@ pub fn autofill_into_previous_app(username: &str, password: &str) -> Result<(), 
     keystroke "{p}"
 end tell"#
     );
-    crate::fsutil::osascript(&script).map(|_| ())
+    // On standard input, where other programs can't read it
+    crate::fsutil::run_with_input("osascript", &["-"], &script).map(|_| ())
+}
+
+/// SendKeys reads these characters as commands, such as "+" for Shift, unless they're in braces.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn send_keys_escape(s: &str) -> String {
+    s.chars().map(|c| if "+^%~(){}[]".contains(c) { format!("{{{c}}}") } else { c.to_string() }).collect()
 }
 
 #[cfg(target_os = "windows")]
 pub fn autofill_into_previous_app(username: &str, password: &str) -> Result<(), String> {
-    let esc = |s: &str| s.replace('\'', "''");
-    let u = esc(username);
-    let p = esc(password);
-    let ps = format!(
+    let keys = format!("{}{{TAB}}{}", send_keys_escape(username), send_keys_escape(password));
+    crate::fsutil::powershell_with_input(
         "Add-Type -AssemblyName System.Windows.Forms; \
-         [System.Windows.Forms.SendKeys]::SendWait('%{{TAB}}'); Start-Sleep -Milliseconds 350; \
-         [System.Windows.Forms.SendKeys]::SendWait('{u}{{TAB}}{p}')"
-    );
-    crate::fsutil::run_any("powershell", &["-NoProfile", "-Command", &ps]).map(|_| ())
+         $k = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); \
+         [System.Windows.Forms.SendKeys]::SendWait('%{TAB}'); Start-Sleep -Milliseconds 350; \
+         [System.Windows.Forms.SendKeys]::SendWait($k)",
+        &B64.encode(keys),
+    )
+    .map(|_| ())
 }
 
 #[cfg(target_os = "linux")]
 pub fn autofill_into_previous_app(username: &str, password: &str) -> Result<(), String> {
     let _ = crate::fsutil::run("xdotool", &["key", "alt+Tab"]);
     std::thread::sleep(std::time::Duration::from_millis(350));
-    crate::fsutil::run_any("xdotool", &["type", "--clearmodifiers", username])?;
+    let type_text = |s: &str| crate::fsutil::run_with_input("xdotool", &["type", "--clearmodifiers", "--file", "-"], s);
+    type_text(username)?;
     let _ = crate::fsutil::run("xdotool", &["key", "Tab"]);
-    crate::fsutil::run_any("xdotool", &["type", "--clearmodifiers", password]).map(|_| ())
+    type_text(password).map(|_| ())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -1269,7 +1414,7 @@ mod tests {
         });
         let salt = rand_bytes(32);
         let key = derive_key("MasterPass!2026", &sk, &salt);
-        let env = encrypt_vault(&data, &key, &salt, false, false, false).unwrap();
+        let env = encrypt_vault(&data, &key, &salt, false, false).unwrap();
         // Wrong secret key must fail decryption
         let wrong = derive_key("MasterPass!2026", "NC-WRONG-KEY-00000-00000-00000", &salt);
         assert!(decrypt_vault(&env, &wrong).is_err());
@@ -1298,5 +1443,144 @@ mod tests {
         assert!(!w.is_empty(), "should flag typosquatting domain");
         let ok = analyze_phishing_url("https://github.com/login", &[]);
         assert!(ok.is_empty());
+    }
+
+    fn login(title: &str, password: &str) -> VaultItem {
+        VaultItem {
+            id: random_id(),
+            vault_id: "personal".into(),
+            title: title.into(),
+            notes: String::new(),
+            favorite: false,
+            tags: vec![],
+            created_ts: 0,
+            updated_ts: 0,
+            kind: ItemKind::Login {
+                username: "ray".into(),
+                password: password.into(),
+                url: "https://a.com".into(),
+                totp_secret: String::new(),
+                history: vec![PasswordHistoryEntry { password: "old-secret".into(), changed_ts: 0 }],
+                breach_count: None,
+            },
+        }
+    }
+
+    fn between<'a>(s: &'a str, a: &str, b: &str) -> &'a str {
+        let i = s.find(a).unwrap() + a.len();
+        &s[i..i + s[i..].find(b).unwrap()]
+    }
+
+    #[test]
+    fn share_file_is_hard_to_guess_and_holds_only_what_was_shared() {
+        assert!(passphrase_entropy_bits(SHARE_WORDS, false) > 75.0);
+        let (html, code) = share_html(&login("<script>alert(1)</script>", "pw"), 1).unwrap();
+        assert_eq!(code.split('-').count().max(SHARE_WORDS), code.split('-').count());
+        assert!(!html.contains("<script>alert"), "the title must not run as code");
+        // Open it the way the page does
+        let b = |k: &str| B64.decode(between(&html, &format!("{k}=\""), "\"")).unwrap();
+        let rounds: u32 = between(&html, "iterations:", ",").parse().unwrap();
+        assert_eq!(rounds, PBKDF2_ITERS);
+        let mut key = [0u8; 32];
+        pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, NonZeroU32::new(rounds).unwrap(), &b("SALT"), code.as_bytes(), &mut key);
+        let mut ct = b("CT");
+        let lsk = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).unwrap());
+        let pt = lsk.open_in_place(Nonce::try_assume_unique_for_key(&b("NONCE")).unwrap(), Aad::empty(), &mut ct).unwrap();
+        let pt = String::from_utf8_lossy(pt);
+        assert!(pt.contains("\"pw\"") && !pt.contains("old-secret"), "{pt}");
+    }
+
+    #[test]
+    fn generated_passwords_hold_every_chosen_kind() {
+        for _ in 0..300 {
+            let p = generate_password(8, true, true, true, true, true);
+            assert_eq!(p.chars().count(), 8);
+            assert!(p.chars().any(|c| c.is_ascii_lowercase()) && p.chars().any(|c| c.is_ascii_uppercase()), "{p}");
+            assert!(p.chars().any(|c| c.is_ascii_digit()) && p.chars().any(|c| c.is_ascii_punctuation()), "{p}");
+        }
+        assert_eq!(wordlist().len(), 7776);
+        assert!(passphrase_entropy_bits(5, true) > 70.0);
+    }
+
+    #[test]
+    fn travel_mode_hides_vaults_everywhere_and_stays_secret() {
+        let mut d = VaultData::default();
+        d.items.push(VaultItem { vault_id: "work".into(), ..login("Payroll", "x") });
+        d.items.push(login("Mail", "y"));
+        assert_eq!(d.visible(false).items.len(), 2);
+        assert_eq!(d.visible(true).items.len(), 1, "a failed device check hides business vaults");
+        d.travel_mode = true;
+        assert!(resolve_secret_ref(&d.visible(false), "nc://Work/Payroll/password").is_none());
+        let env = encrypt_vault(&d, &[7; 32], &[1; 32], false, false).unwrap();
+        assert!(!serde_json::to_string(&env).unwrap().contains("travel"));
+        assert!(decrypt_vault(&env, &[7; 32]).unwrap().travel_mode);
+        // 0.1.0 kept the switch outside
+        let old = VaultEnvelope { travel_mode: true, ..encrypt_vault(&VaultData::default(), &[7; 32], &[1; 32], false, false).unwrap() };
+        assert!(decrypt_vault(&old, &[7; 32]).unwrap().travel_mode);
+    }
+
+    #[test]
+    fn saving_keeps_what_another_device_changed() {
+        let (mut a, mut b) = (VaultData::default(), VaultData::default());
+        let first = login("Mail", "old");
+        a.items.push(first.clone());
+        b.items.push(VaultItem { updated_ts: 5, ..login("Mail", "new") });
+        b.items[0].id = first.id.clone();
+        b.items.push(login("Bank", "x"));
+        a.items.push(login("Shop", "y"));
+        a.merge_from(b);
+        assert_eq!(a.items.len(), 3);
+        assert!(matches!(&a.items[0].kind, ItemKind::Login { password, .. } if password == "new"));
+    }
+
+    #[test]
+    fn firewall_that_is_off_does_not_pass() {
+        assert!(!linux_firewall_on("Status: inactive\n", "not running\n"));
+        assert!(!linux_firewall_on("", ""));
+        assert!(linux_firewall_on("Status: active\n\nTo  Action\n", ""));
+        assert!(linux_firewall_on("", "running\n"));
+    }
+
+    #[test]
+    fn phishing_guard_reads_addresses_like_a_browser() {
+        assert_eq!(extract_host("https://evil.com?x=@google.com"), "evil.com");
+        assert_eq!(extract_host("https://evil.com#@google.com"), "evil.com");
+        assert_eq!(extract_host("https://google.com@evil.com/"), "evil.com");
+        assert_eq!(extract_host("https://evil.com\\@google.com"), "evil.com");
+        for bad in ["https://evil-paypal.com", "https://paypal.com.evil.io", "https://apple-id.io", "https://google.evil.de", "https://user@github.com"] {
+            assert!(!analyze_phishing_url(bad, &[]).is_empty(), "{bad}");
+        }
+        for fine in ["https://www.paypal.com/x", "https://pineapple.com", "https://purchase.com", "https://amazon.de", "https://www.google.co.uk", "https://medium.com/@ray"] {
+            assert!(analyze_phishing_url(fine, &[]).is_empty(), "{fine}: {:?}", analyze_phishing_url(fine, &[]));
+        }
+    }
+
+    #[test]
+    fn csv_from_other_managers_keeps_every_password_intact() {
+        let one = |csv: &str| {
+            let v = import_csv_logins(csv, "personal");
+            assert_eq!(v.len(), 1, "{csv}");
+            let ItemKind::Login { username, password, url, totp_secret, .. } = v[0].kind.clone() else { panic!() };
+            (v[0].title.clone(), username, password, url, totp_secret)
+        };
+        let want = |t: &str, u: &str, p: &str, l: &str, o: &str| (t.to_string(), u.to_string(), p.to_string(), l.to_string(), o.to_string());
+        assert_eq!(
+            one("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Git,,,0,https://g.com,ray,\"a\"\"b,c \",ABC"),
+            want("Git", "ray", "a\"b,c ", "https://g.com", "ABC")
+        );
+        assert_eq!(
+            one("\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\"\r\n\"https://g.com\",\"ray\",\"p\",,\"https://g.com\",\"{1}\"\r\n"),
+            want("g.com", "ray", "p", "https://g.com", "")
+        );
+        assert_eq!(one("url,username,password,totp,extra,name,grouping,fav\nhttps://g.com,ray,p,,\"two\nlines\",Git,,0"), want("Git", "ray", "p", "https://g.com", ""));
+        assert_eq!(one("Title,URL,Username,Password,Notes,OTPAuth\nGit,https://g.com,ray,p,,otpauth://totp/x?secret=ABC&issuer=g"), want("Git", "ray", "p", "https://g.com", "ABC"));
+        assert_eq!(one("Git,https://g.com,ray,p"), want("Git", "ray", "p", "https://g.com", ""));
+        let back = import_csv_logins(&export_csv_logins(&[login("a \"b\"", " \"x\"\n,")]), "personal");
+        assert!(matches!(&back[0].kind, ItemKind::Login { password, .. } if password == " \"x\"\n,"));
+    }
+
+    #[test]
+    fn typed_passwords_keep_their_symbols() {
+        assert_eq!(send_keys_escape("a+b{1}%"), "a{+}b{{}1{}}{%}");
     }
 }

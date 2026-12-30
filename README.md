@@ -97,4 +97,4 @@ To add a tool, register it in [`src/tools.rs`](src/tools.rs), draw its page in o
 
 ## License
 
-[MIT](LICENSE), except the undersea cable data in [`assets/intel`](assets/intel), which is © OpenStreetMap contributors under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Built by [@raymondmonaco](https://github.com/raymondmonaco).
+[MIT](LICENSE), except the undersea cable data in [`assets/intel`](assets/intel), which is © OpenStreetMap contributors under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), and the passphrase word list in [`assets/eff_large_wordlist.txt`](assets/eff_large_wordlist.txt), which is by the [Electronic Frontier Foundation](https://www.eff.org/dice) under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/). Built by [@raymondmonaco](https://github.com/raymondmonaco).

@@ -10,6 +10,8 @@ mod capture_studio;
 mod dev_pkg;
 mod flights;
 mod fsutil;
+#[cfg(test)]
+mod fuzz;
 mod intel;
 mod intel_feeds;
 mod intel_wind;
@@ -128,7 +130,7 @@ fn main() -> eframe::Result<()> {
         match vault::read_envelope(&vault::vault_path())
             .and_then(|env| vault::unlock_with_touch_id().and_then(|k| vault::decrypt_vault(&env, &k)))
         {
-            Ok(data) => match vault::resolve_secret_ref(&data, &sref) {
+            Ok(data) => match vault::resolve_secret_ref(&data.visible(data.policy.enforce_device_trust && data.device_blocked(&vault::run_device_health_checks(&data.policy))), &sref) {
                 Some(val) => {
                     println!("{val}");
                     return Ok(());
