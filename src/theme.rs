@@ -405,6 +405,8 @@ pub fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), fg);
     let size = vec2(galley.size().x + 24.0, 30.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // Painted by hand, so screen readers need to be told what it is
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let bg = if primary {
         if resp.hovered() { p.accent_hover } else { p.accent }
     } else if resp.hovered() {
