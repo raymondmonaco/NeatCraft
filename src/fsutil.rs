@@ -517,7 +517,9 @@ mod tests {
         }
         assert!(trash.join("files/my notes é.txt").exists() && trash.join("files/my notes é.txt 2").exists());
         let record = fs::read_to_string(trash.join("info/my notes é.txt.trashinfo")).unwrap();
-        assert!(record.starts_with("[Trash Info]\nPath=/") && record.contains("/my%20notes%20%C3%A9.txt\nDeletionDate="), "{record}");
+        // Only Linux writes these, so the path is only a real one where paths start with a slash
+        let (root, sep) = if cfg!(unix) { ("/", "/") } else { ("", "%5C") };
+        assert!(record.starts_with(&format!("[Trash Info]\nPath={root}")) && record.contains(&format!("{sep}my%20notes%20%C3%A9.txt\nDeletionDate=")), "{record}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
