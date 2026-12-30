@@ -24,6 +24,62 @@ NeatCraft is one desktop app for looking after your computer: cleanup, a live sy
 - **Weather Studio**: forecasts, radar, satellite, alerts and models from NOAA, the National Weather Service, MET Norway, Environment Canada and NASA, plus a live flight map.
 - **Intel**: a live world map with 18 layers, from earthquakes, storms, fires and news to ships, aircraft, satellites, traffic cameras, wind and rain. Replay the last 24 hours, read a briefing of what matters, see what is near anything you pick, and get a notice when something happens in a place you watch.
 
+## New in 0.2.0
+
+### Live Flights
+
+Weather has a live flight map. Search by flight, tail number or airport, filter by altitude, and pick a plane to see its route, height, speed and aircraft.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/flights-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset=".github/readme/flights-light.webp">
+    <img src=".github/readme/flights-light.webp" alt="Live Flights map over western Europe with 473 aircraft in view and a British Airways flight from London to Munich selected" width="100%">
+  </picture>
+</p>
+
+### Intel
+
+A live world map with 18 layers. The briefing lists what matters now, and the time bar replays the last 24 hours.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/intel-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset=".github/readme/intel-light.webp">
+    <img src=".github/readme/intel-light.webp" alt="Intel world map with earthquakes, fires, news, weather alerts, satellites, undersea cables and the night side, beside a ranked briefing" width="100%">
+  </picture>
+</p>
+
+Wind, rain and aurora:
+
+<p align="center">
+  <img src=".github/readme/intel-weather.webp" alt="Intel map showing moving wind lines, rain seen from space and the aurora" width="100%">
+</p>
+
+Road cameras and aircraft over London:
+
+<p align="center">
+  <img src=".github/readme/intel-cameras.webp" alt="Intel map of London with road cameras and aircraft, beside a wall of current camera pictures" width="100%">
+</p>
+
+### Updates that ask first
+
+NeatCraft tells you when a new version is out and installs it only if you say yes. Version 0.1.0 can't do this, so install 0.2.0 yourself once.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/update-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset=".github/readme/update-light.webp">
+    <img src=".github/readme/update-light.webp" alt="A window saying a new NeatCraft version is available, with Skip This Version, Not Now and Download and Update" width="70%">
+  </picture>
+</p>
+
+### Also new
+
+- **At home on each system.** macOS, Windows and Linux each get their own wording, shortcuts and folders.
+- **Easier to read and use.** Clearer text, keyboard control on every page, names for screen readers, a text size setting and Reduce Motion.
+- **Safer.** A stronger password vault, stricter checks before anything is removed, and checked downloads.
+
 ## Tools
 
 <p align="center">
@@ -80,7 +136,7 @@ You need the stable Rust toolchain. On Linux, also install the GTK and xcb devel
 
 ## Status and roadmap
 
-Version 0.1.0 is the first public release. NeatCraft was designed on macOS first. Windows and Linux builds run, but some features rely on macOS: Touch ID unlock, Browser Care, app reset and permissions. Each system gets its own names, shortcuts, folders and scans: all of those words live in [`src/platform.rs`](src/platform.rs), and a test keeps them out of the interface files. Text recognition in captures uses Apple Vision on macOS and Tesseract on Windows and Linux.
+NeatCraft was designed on macOS first. Windows and Linux builds run, but some features rely on macOS: Touch ID unlock, Browser Care, app reset and permissions. Each system gets its own names, shortcuts, folders and scans: all of those words live in [`src/platform.rs`](src/platform.rs), and a test keeps them out of the interface files. Text recognition in captures uses Apple Vision on macOS and Tesseract on Windows and Linux.
 
 Not built yet:
 

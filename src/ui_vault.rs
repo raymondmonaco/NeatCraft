@@ -999,7 +999,7 @@ impl App {
                             if !totp_secret.trim().is_empty() {
                                 ui.add_space(6.0);
                                 if let Some((code, rem)) = vault::totp_now(totp_secret, now_secs() as u64) {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         left_label(ui, 95.0, RichText::new("2FA Code").color(text_dim()));
                                         ui.label(RichText::new(&code).size(18.0).monospace().strong().color(accent()));
                                         ui.label(RichText::new(format!("{rem}s")).size(11.5).color(text_dim()));
