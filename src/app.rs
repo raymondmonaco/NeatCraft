@@ -1171,6 +1171,7 @@ impl eframe::App for App {
         if self.last_sync.elapsed().as_secs_f32() > 2.0 {
             self.last_sync = Instant::now();
             self.sync_rules();
+            self.intel_watch();
             // Push alerts for official US severe/extreme weather warnings
             if let Ok(pro) = self.weather_ui.pro.lock() {
                 let alerts: Vec<_> = pro.local_alerts.iter().filter(|a| a.severity == "Extreme" || a.severity == "Severe" || a.event.contains("Tornado") || a.event.contains("Hurricane") || a.event.contains("Tsunami")).cloned().collect();

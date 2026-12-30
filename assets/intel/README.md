@@ -10,3 +10,14 @@ about 1 km, segments with the same name are joined, and cables marked as disused
 
 Each entry has a name (`n`) and lines of `[lon, lat]` points (`p`). It can also have an operator (`o`), the
 year it entered service (`y`), and `g`, which is true where the mappers say that part of the route is a guess.
+
+# Infrastructure
+
+`sites.tsv` holds nuclear and large hydro plants, spaceports and naval bases from
+[Wikidata](https://www.wikidata.org), which is public domain (CC0). `build_sites.py` rebuilds it. The ports
+and straits in it are a list kept in that script.
+
+# Test data
+
+`test-wind.grb2` is one wind field from the NOAA GFS run of 2026-12-29 18:00 UTC (public domain). The tests
+use it to check the GRIB2 decoder against ecCodes. It isn't part of the app.

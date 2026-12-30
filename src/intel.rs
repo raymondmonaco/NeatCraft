@@ -17,7 +17,7 @@ use std::time::Duration;
 
 const EARTH_RADIUS_KM: f64 = 6378.137;
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent(concat!("NeatCraft/", env!("CARGO_PKG_VERSION"))).build()
 }
 
@@ -101,7 +101,7 @@ impl<T> Default for Feed<T> {
 pub type SharedFeed<T> = Arc<Mutex<Feed<T>>>;
 
 /// Marks a feed as loading if it is due. Returns false when there is nothing to do.
-fn claim<T>(feed: &SharedFeed<T>, now: i64) -> bool {
+pub(crate) fn claim<T>(feed: &SharedFeed<T>, now: i64) -> bool {
     match feed.lock() {
         Ok(mut f) if !f.loading && now >= f.next_try => {
             f.loading = true;
@@ -111,7 +111,7 @@ fn claim<T>(feed: &SharedFeed<T>, now: i64) -> bool {
     }
 }
 
-enum FetchError {
+pub enum FetchError {
     /// The server answered with this status.
     Status(u16),
     Offline,
@@ -119,7 +119,7 @@ enum FetchError {
 }
 
 impl FetchError {
-    fn text(&self, host: &str) -> String {
+    pub fn text(&self, host: &str) -> String {
         match self {
             FetchError::Status(c) => format!("{host} answered with error {c}"),
             FetchError::Offline => format!("Couldn't reach {host}"),
@@ -128,9 +128,14 @@ impl FetchError {
     }
 }
 
-fn get_text(url: &str) -> Result<String, FetchError> {
+pub(crate) fn get_text(url: &str) -> Result<String, FetchError> {
+    get_text_as(url, &[])
+}
+
+pub(crate) fn get_text_as(url: &str, headers: &[(&str, &str)]) -> Result<String, FetchError> {
     use std::io::Read;
-    match agent().get(url).call() {
+    let q = headers.iter().fold(agent().get(url), |q, (k, v)| q.set(k, v));
+    match q.call() {
         // ureq hands back redirects it did not follow and other 2xx codes as Ok.
         Ok(r) if r.status() == 200 => {
             let mut s = String::new();
@@ -400,7 +405,7 @@ const SAT_REFRESH: i64 = 2 * 3600;
 /// Orbits drift away from the elements. Past two weeks the positions are no longer worth showing.
 const SAT_MAX_AGE: i64 = 14 * 86_400;
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     crate::state::Persisted::path().with_file_name("intel-cache")
 }
 
@@ -409,7 +414,7 @@ fn file_time(p: &Path) -> Option<i64> {
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 
-fn write_atomic(p: &Path, text: &str) {
+pub(crate) fn write_atomic(p: &Path, text: &str) {
     let tmp = p.with_extension("tmp");
     if std::fs::write(&tmp, text).is_ok() {
         let _ = std::fs::rename(&tmp, p);

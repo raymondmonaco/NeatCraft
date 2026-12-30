@@ -295,6 +295,24 @@ pub fn default_shortcuts() -> Vec<ShortcutBinding> {
     ]
 }
 
+/// A circle on the Intel map. NeatCraft sends a notice when something new happens inside it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IntelZone {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub km: f64,
+    /// Keys of the layers to watch.
+    pub watch: Vec<String>,
+}
+
+impl Default for IntelZone {
+    fn default() -> Self {
+        Self { name: String::new(), lat: 0.0, lon: 0.0, km: 300.0, watch: ["quakes", "disasters", "alerts"].map(String::from).to_vec() }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SavedLocation {
     pub name: String,
@@ -347,6 +365,11 @@ pub struct Settings {
     pub weather_storm_mode: bool,
     /// Layers switched on in the Intel section, by key.
     pub intel_layers: Vec<String>,
+    pub intel_zones: Vec<IntelZone>,
+    /// Web addresses or files with the person's own map data.
+    pub intel_custom: Vec<String>,
+    /// When the Intel section was last opened, to mark what is new.
+    pub intel_last_visit: i64,
     pub cross_sync_folder: String,
     pub cross_sync_auto: bool,
     pub clock_24h: bool,
@@ -415,7 +438,10 @@ impl Default for Settings {
             weather_use_f: false,
             saved_locations: vec![],
             weather_storm_mode: false,
-            intel_layers: ["daynight", "cables", "quakes", "satellites"].map(String::from).to_vec(),
+            intel_layers: ["daynight", "cables", "quakes", "satellites", "disasters", "alerts", "military"].map(String::from).to_vec(),
+            intel_zones: vec![],
+            intel_custom: vec![],
+            intel_last_visit: 0,
             cross_sync_folder: String::new(),
             cross_sync_auto: true,
             clock_24h: false,

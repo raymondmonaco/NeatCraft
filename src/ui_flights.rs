@@ -132,7 +132,7 @@ fn half_outline(k: Kind) -> &'static [(f32, f32)] {
 }
 
 /// All markers side by side, white with a dark edge, so that one texture and one mesh draw them all.
-fn icon_atlas() -> egui::ColorImage {
+pub(crate) fn icon_atlas() -> egui::ColorImage {
     let (n, s) = (KINDS.len(), ICON_PX as f32);
     let mut out = Raster::new(ICON_PX * n, ICON_PX, Color32::TRANSPARENT);
     for (i, k) in KINDS.into_iter().enumerate() {
@@ -155,7 +155,7 @@ fn icon_atlas() -> egui::ColorImage {
     out.into_image()
 }
 
-fn add_icon(mesh: &mut egui::Mesh, at: Pos2, size: f32, heading: f64, kind: Kind, color: Color32) {
+pub(crate) fn add_icon(mesh: &mut egui::Mesh, at: Pos2, size: f32, heading: f64, kind: Kind, color: Color32) {
     let i = KINDS.iter().position(|k| *k == kind).unwrap_or(0) as f32;
     let n = KINDS.len() as f32;
     let (s, c) = (heading.to_radians().sin() as f32, heading.to_radians().cos() as f32);
@@ -167,7 +167,7 @@ fn add_icon(mesh: &mut egui::Mesh, at: Pos2, size: f32, heading: f64, kind: Kind
     mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-fn icon_size(kind: Kind, zoom: f64) -> f32 {
+pub(crate) fn icon_size(kind: Kind, zoom: f64) -> f32 {
     let base = (14.0 + (zoom - 5.0) * 3.0).clamp(7.0, 32.0) as f32;
     base * match kind {
         Kind::Heavy => 1.22,

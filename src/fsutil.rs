@@ -292,7 +292,8 @@ pub fn open_url(u: &str) {
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg(u).spawn();
     #[cfg(target_os = "windows")]
-    let _ = Command::new("cmd").args(["/C", "start", "", u]).spawn();
+    // Not through cmd: it would run whatever follows an "&" in the address.
+    let _ = Command::new("rundll32").args(["url.dll,FileProtocolHandler", u]).spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = Command::new("xdg-open").arg(u).spawn();
 }
