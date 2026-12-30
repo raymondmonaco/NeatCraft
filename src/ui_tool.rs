@@ -199,6 +199,7 @@ impl App {
             ToolId::SpaceLens => return self.page_space_lens(ui),
             ToolId::Vault => return self.page_vault(ui, &ctx),
             ToolId::Weather => return self.page_weather_studio(ui, &ctx),
+            ToolId::Intel => return self.page_intel(ui, &ctx),
             ToolId::ScreenClean => return self.page_screen(ui),
             ToolId::FreeRam => return self.page_free_ram(ui),
             ToolId::WindowManager => return self.page_window_manager(ui),

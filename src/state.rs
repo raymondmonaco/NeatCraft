@@ -345,6 +345,8 @@ pub struct Settings {
     pub saved_locations: Vec<SavedLocation>,
     #[serde(alias = "weather_yall_mode")] // name used before the rename, still found in saved settings
     pub weather_storm_mode: bool,
+    /// Layers switched on in the Intel section, by key.
+    pub intel_layers: Vec<String>,
     pub cross_sync_folder: String,
     pub cross_sync_auto: bool,
     pub clock_24h: bool,
@@ -413,6 +415,7 @@ impl Default for Settings {
             weather_use_f: false,
             saved_locations: vec![],
             weather_storm_mode: false,
+            intel_layers: ["daynight", "cables", "quakes", "satellites"].map(String::from).to_vec(),
             cross_sync_folder: String::new(),
             cross_sync_auto: true,
             clock_24h: false,

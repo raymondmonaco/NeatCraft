@@ -962,6 +962,13 @@ pub fn glyph(painter: &egui::Painter, kind: &str, c: Pos2, s: f32, color: Color3
             painter.circle_stroke(c + vec2(0.14, 0.06) * s, s * 0.22, st);
             painter.line_segment([c + vec2(-0.28, 0.30) * s, c + vec2(0.36, 0.30) * s], st);
         }
+        "intel" => {
+            painter.circle_stroke(c, s * 0.40, st);
+            painter.line_segment([c + vec2(-0.40, 0.0) * s, c + vec2(0.40, 0.0) * s], st);
+            let side = |k: f32| (0..=12).map(|i| { let a = std::f32::consts::PI * i as f32 / 12.0; c + vec2(k * a.sin(), -a.cos()) * 0.40 * s }).collect::<Vec<_>>();
+            painter.add(Shape::line(side(0.45), st));
+            painter.add(Shape::line(side(-0.45), st));
+        }
         "vault" => {
             let body = Rect::from_center_size(c + vec2(0.0, 0.14) * s, vec2(0.68, 0.50) * s);
             painter.rect_stroke(body, CornerRadius::same(2), st, StrokeKind::Middle);

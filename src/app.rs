@@ -213,6 +213,7 @@ pub struct App {
     pub tasks_ui: crate::tasks::TasksUiState,
     pub vault_ui: crate::ui_vault::VaultUiState,
     pub weather_ui: crate::ui_weather::WeatherUiState,
+    pub intel_ui: crate::ui_intel::IntelUiState,
     pub seen_weather_alerts: std::collections::HashSet<String>,
     pub bat_limit_notified: bool,
     pub bat_low_notified: bool,
@@ -299,6 +300,7 @@ impl App {
             tasks_ui: Default::default(),
             vault_ui: Default::default(),
             weather_ui: Default::default(),
+            intel_ui: Default::default(),
             seen_weather_alerts: std::collections::HashSet::new(),
             bat_limit_notified: false,
             bat_low_notified: false,
@@ -345,6 +347,11 @@ impl App {
                 "locations" => crate::ui_weather::WeatherTab::Locations,
                 _ => crate::ui_weather::WeatherTab::Home,
             };
+            return;
+        }
+        if let Some(rest) = k.strip_prefix("intel:") {
+            self.page = Page::Tool(ToolId::Intel);
+            self.set_intel_layers(rest);
             return;
         }
         if let Some(rest) = k.strip_prefix("monitor:") {
@@ -1088,6 +1095,7 @@ impl App {
         ui.add_space(2.0);
         nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
+        nav(ui, self, Page::Tool(ToolId::Intel), ToolId::Intel.name(), ToolId::Intel.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
         nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);

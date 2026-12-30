@@ -92,6 +92,7 @@ pub enum ToolId {
     AiClutter,
     Vault,
     Weather,
+    Intel,
     Browser,
     ScreenClean,
     Monitor,
@@ -103,7 +104,7 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 33] = [
+    pub const ALL: [ToolId; 34] = [
         ToolId::Junk,
         ToolId::MailAttachments,
         ToolId::Trash,
@@ -131,6 +132,7 @@ impl ToolId {
         ToolId::AiClutter,
         ToolId::Vault,
         ToolId::Weather,
+        ToolId::Intel,
         ToolId::Browser,
         ToolId::ScreenClean,
         ToolId::Monitor,
@@ -166,6 +168,7 @@ impl ToolId {
             ToolId::AiClutter => "ai",
             ToolId::Vault => "vault",
             ToolId::Weather => "weather",
+            ToolId::Intel => "intel",
             ToolId::Browser => "browser",
             ToolId::ScreenClean => "screen",
             ToolId::Monitor => "monitor",
@@ -208,6 +211,7 @@ impl ToolId {
             ToolId::AiClutter => "AI Clutter",
             ToolId::Vault => "Password Vault",
             ToolId::Weather => "Weather",
+            ToolId::Intel => "Intel",
             ToolId::Browser => "Browser Care",
             ToolId::ScreenClean => "Screen Cleaning",
             ToolId::Monitor => "System Monitor",
@@ -246,6 +250,7 @@ impl ToolId {
             ToolId::AiClutter => "Caches, logs and models left by AI tools.",
             ToolId::Vault => "Zero-knowledge encrypted vault for logins, passkeys, 2FA, SSH keys, secrets and security audits.",
             ToolId::Weather => "Live NEXRAD & global radar, satellite, severe alerts, soundings, forecast models, hurricanes and air quality.",
+            ToolId::Intel => "World map of earthquakes, satellites, undersea cables, and day and night.",
             ToolId::Browser => "Close forgotten tabs and duplicates in your browser.",
             ToolId::ScreenClean => "Lock input for two minutes to wipe your screen.",
             ToolId::Monitor => "CPU, memory, disks, network, sensors, weather and clocks.",
@@ -265,7 +270,7 @@ impl ToolId {
             LoginItems | BackgroundItems | Maintenance | Snapshots | FreeRam => Module::Performance,
             Uninstaller | Leftovers | Updater | AppReset | Installers | DevPackages => Module::Applications,
             SpaceLens | Duplicates | DuplicateDownloads | Similar | LargeOld | Downloads | AiClutter => Module::Clutter,
-            Vault | Weather | Browser | ScreenClean | Monitor | WindowManager | CaptureStudio | Tasks => return None,
+            Vault | Weather | Intel | Browser | ScreenClean | Monitor | WindowManager | CaptureStudio | Tasks => return None,
         })
     }
 
@@ -274,6 +279,7 @@ impl ToolId {
             ToolId::SpaceLens => "spacelens",
             ToolId::Vault => "vault",
             ToolId::Weather => "weather",
+            ToolId::Intel => "intel",
             ToolId::Browser => "browser",
             ToolId::ScreenClean => "screen",
             ToolId::Monitor => "monitor",
@@ -292,6 +298,7 @@ impl ToolId {
         match self {
             ToolId::Vault => tint((55, 142, 240), (32, 92, 200)),
             ToolId::Weather => tint((56, 174, 245), (36, 122, 224)),
+            ToolId::Intel => tint((46, 176, 172), (52, 84, 190)),
             ToolId::Browser => tint((120, 230, 170), (40, 150, 170)),
             ToolId::ScreenClean => tint((180, 170, 255), (90, 70, 200)),
             ToolId::Monitor => tint((140, 220, 255), (110, 90, 255)),
@@ -311,6 +318,7 @@ impl ToolId {
             ToolId::SpaceLens
                 | ToolId::Vault
                 | ToolId::Weather
+                | ToolId::Intel
                 | ToolId::ScreenClean
                 | ToolId::Monitor
                 | ToolId::FreeRam
@@ -368,7 +376,7 @@ impl ToolId {
                 }
             }
             ToolId::Browser => Cat::Browsers,
-            ToolId::Vault | ToolId::Weather | ToolId::ScreenClean | ToolId::Monitor | ToolId::WindowManager | ToolId::CaptureStudio | ToolId::NetGuard | ToolId::DevPackages | ToolId::Tasks => Cat::MaintenanceTask,
+            ToolId::Vault | ToolId::Weather | ToolId::Intel | ToolId::ScreenClean | ToolId::Monitor | ToolId::WindowManager | ToolId::CaptureStudio | ToolId::NetGuard | ToolId::DevPackages | ToolId::Tasks => Cat::MaintenanceTask,
         }
     }
 
