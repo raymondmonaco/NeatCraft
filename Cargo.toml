@@ -1,6 +1,6 @@
 [package]
 name = "neatcraft"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "NeatCraft - an all-in-one computer care and system monitor app"
