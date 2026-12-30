@@ -45,8 +45,11 @@ fn temp_scans() {
 #[ignore]
 fn temp_cleans() {
     let mut bad = vec![];
-    for (t, want) in [(ToolId::Trash, ""), (ToolId::LoginItems, "nctest"), (ToolId::Junk, "nctest"), (ToolId::Maintenance, "dns")] {
+    for (t, want) in [(ToolId::Trash, if cfg!(target_os = "macos") { "trash on this mac" } else { "" }), (ToolId::LoginItems, "nctest"), (ToolId::Junk, "nctest"), (ToolId::Maintenance, "dns")] {
         let Some(out) = scan_now(t) else { bad.push(t.key()); continue };
+        if cfg!(target_os = "macos") && t == ToolId::Maintenance {
+            continue; // asks for a password, which nobody can type here
+        }
         let picks: Vec<Item> = out.groups.into_iter().flat_map(|g| g.items).filter(|i| i.label.to_lowercase().contains(want)).collect();
         println!("== {}: cleaning {:?}", t.key(), picks.iter().map(|i| (&i.label, &i.action)).collect::<Vec<_>>());
         if picks.is_empty() {
