@@ -7,6 +7,7 @@ mod capture_studio;
 mod dev_pkg;
 mod fsutil;
 mod malware;
+mod map_view;
 mod monitor;
 mod net_audit;
 mod reports;
