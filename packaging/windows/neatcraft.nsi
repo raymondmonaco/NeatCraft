@@ -5,8 +5,13 @@ SetCompressor zlib
   !define BIN_PATH "${__FILEDIR__}\..\..\target\release\neatcraft.exe"
 !endif
 
+; The build scripts pass the version from Cargo.toml
+!ifndef VERSION
+  !error "Pass the version: makensis /DVERSION=x.y.z neatcraft.nsi"
+!endif
+
 Name "NeatCraft"
-OutFile "${__FILEDIR__}\..\..\dist\windows\NeatCraft-0.1.0-Windows-x64-Setup.exe"
+OutFile "${__FILEDIR__}\..\..\dist\windows\NeatCraft-${VERSION}-Windows-x64-Setup.exe"
 InstallDir "$PROGRAMFILES64\NeatCraft"
 InstallDirRegKey HKLM "Software\NeatCraft" "InstallDir"
 RequestExecutionLevel admin
@@ -40,7 +45,7 @@ Section "NeatCraft" SecMain
 
   WriteRegStr HKLM "Software\NeatCraft" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "DisplayName" "NeatCraft"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "DisplayVersion" "0.1.0"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "Publisher" "NeatCraft"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatCraft" "UninstallString" '"$INSTDIR\Uninstall.exe"'

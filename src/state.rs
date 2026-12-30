@@ -384,6 +384,8 @@ pub struct Settings {
     pub gmail_address: String,
     pub large_file_root: String,
     pub malware_mode: u8,
+    /// Look for a new NeatCraft version at launch and once a day
+    pub auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -462,6 +464,7 @@ impl Default for Settings {
             gmail_address: String::new(),
             large_file_root: String::new(),
             malware_mode: 1,
+            auto_update_check: true,
         }
     }
 }
@@ -518,6 +521,14 @@ pub struct Persisted {
     pub net_rules: Vec<NetRule>,
     pub tasks: Vec<TaskItem>,
     pub last_update_check: Option<i64>,
+    /// Newest version the user was already told about
+    pub update_notified: Option<String>,
+    /// Version the user chose to skip
+    pub update_skipped: Option<String>,
+    /// Don't open the update window by itself before this time
+    pub update_remind_at: i64,
+    /// Version being installed when NeatCraft closed, so the next launch can say how it went
+    pub update_installing: Option<String>,
     pub last_sync_ts: Option<i64>,
 }
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Builds Linux .deb, .tar.gz, and (if appimagetool is installed) .AppImage packages.
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="0.1.0"
+VERSION="$(grep -m1 '^version' "$APP_DIR/Cargo.toml" | cut -d'"' -f2)"
 ARCH_RAW="$(uname -m)"
 DEB_ARCH="amd64"
 if [ "$ARCH_RAW" = "aarch64" ]; then DEB_ARCH="arm64"; fi

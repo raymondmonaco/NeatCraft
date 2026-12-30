@@ -32,3 +32,6 @@ Produces:
 
 ## Automated All-3-Platforms Cloud Build
 `.github/workflows/release.yml` builds the macOS, Windows, and Linux installers on native runners. Start it from the repo's **Actions** tab (Build NeatCraft Installers > Run workflow), or push a version tag such as `v0.1.0`. When all three builds succeed, it publishes them as a GitHub Release (tagged with the version in `Cargo.toml`, such as `v0.1.0`), with SHA256 checksums. Running it again for the same version replaces the files. Bump `version` in `Cargo.toml` before releasing a new version.
+
+## In-app updates
+The scripts read the version from `Cargo.toml`, so that is the only place to change it. Installed copies look at the latest GitHub Release, compare its tag with their own version, and download the file whose name matches their platform. Keep the file names above unchanged, or change `asset_name` in `src/updater.rs` with them: a copy that can't find its file sends the user to the download page instead. Drafts and pre-releases are not offered.
