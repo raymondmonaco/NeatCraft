@@ -1328,12 +1328,30 @@ impl FollowFocus for egui::ScrollArea {
     }
 }
 
+/// The theme belongs to the whole app, so tests that set or read it take turns.
+#[cfg(test)]
+pub static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn any_accent_stays_readable() {
+        for dark in [false, true] {
+            let p = if dark { DARK } else { LIGHT };
+            for (r, g, b) in [(55, 142, 240), (36, 174, 132), (224, 146, 36), (124, 96, 238), (228, 92, 74), (255, 255, 0), (0, 0, 0), (255, 255, 255)] {
+                let p2 = build_palette(dark, Color32::from_rgb(r, g, b));
+                for (what, ratio) in [("link", contrast(p2.accent, p.card)), ("button", contrast(Color32::WHITE, p2.accent_fill)), ("button under the pointer", contrast(Color32::WHITE, p2.accent_hover))] {
+                    assert!(ratio >= 4.45, "{what} with accent {r},{g},{b}, dark {dark}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn chosen_theme_wins_over_the_system() {
+        let _turn = ONE_AT_A_TIME.lock();
         for (dark, system) in [(true, egui::Theme::Light), (false, egui::Theme::Dark)] {
             let ctx = egui::Context::default();
             apply_theme(&ctx, dark);

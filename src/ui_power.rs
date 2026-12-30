@@ -439,7 +439,7 @@ impl App {
 
         let avail = ui.available_size();
         let side_w = 275.0_f32;
-        let canvas_w = (avail.x - side_w - 14.0).max(320.0);
+        let canvas_w = (avail.x - side_w - 20.0).max(320.0);
         let canvas_h = (avail.y - 8.0).max(320.0);
 
         ui.horizontal_top(|ui| {
@@ -748,6 +748,9 @@ impl App {
                 ui.set_height(h - 20.0);
                 section_title(ui, "Live Network Sockets");
                 let q = self.net_guard.filter.to_lowercase();
+                if snap.connections.is_empty() {
+                    ui.label(RichText::new("No open connections to show yet. Choose Refresh Connections to look again.").color(text_dim()));
+                }
                 egui::ScrollArea::vertical().id_salt("net_guard_rows").auto_shrink([false, false]).show_following(ui, |ui| {
                     for row in snap.connections.iter().filter(|r| {
                         (!self.net_guard.only_established || r.state == "ESTABLISHED")

@@ -403,7 +403,7 @@ impl App {
             vpanel(ui, |ui| {
                 ui.set_width(w);
                 section_title(ui, "Appearance");
-                ui.label(RichText::new("Matches the ArtCraft suite design system. You can also switch anytime from the top bar or bottom status bar.").color(text_dim()));
+                ui.label(RichText::new("You can also switch between light and dark from the top bar.").color(text_dim()));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut s.theme_mode, ThemeMode::Light, "ArtCraft Light (Default)");

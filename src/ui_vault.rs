@@ -1171,9 +1171,8 @@ impl App {
     fn vault_tab_health(&mut self, ui: &mut egui::Ui) {
         let Some(data) = self.vault_ui.unlocked.clone() else { return };
         let sum = vault::audit_vault_health(&data);
-        let w = ui.available_width();
-
         egui::ScrollArea::vertical().id_salt("watchtower_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
                     ui.set_width(w * 0.52 - 24.0);
@@ -1368,8 +1367,8 @@ impl App {
 
     fn vault_tab_sync_share(&mut self, ui: &mut egui::Ui) {
         let Some(data) = self.vault_ui.unlocked.clone() else { return };
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("vault_sync_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             vpanel(ui, |ui| {
                 fill_width(ui);
                 section_title(ui, "Zero-Knowledge Sync Folder (Cross-Device & Family Sync)");
@@ -1440,8 +1439,8 @@ impl App {
     // ------------------------------------------------------------ Tab 6: Business Governance, Device Trust & Audit Log
 
     fn vault_tab_governance(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("vault_gov_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             ui.horizontal_top(|ui| {
                 // Admin Security Policies
                 vpanel(ui, |ui| {

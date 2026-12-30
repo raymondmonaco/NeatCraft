@@ -562,8 +562,10 @@ impl App {
         let r = &s.sensors;
         ui.label(RichText::new("Raw readings straight from the sensors. NeatCraft doesn't color them as good or bad: add a rule if you want a warning.").color(text_dim()));
         ui.add_space(6.0);
-        chart_card(ui, w, 150.0, "Hottest sensor", &[(&vals(&s.temp_hist), Color32::from_rgb(255, 150, 110), "")], 0.0, &|v| crate::tray::temp_text(v as f64, use_f));
-        ui.add_space(10.0);
+        if !r.temps.is_empty() {
+            chart_card(ui, w, 150.0, "Hottest sensor", &[(&vals(&s.temp_hist), Color32::from_rgb(255, 150, 110), "")], 0.0, &|v| crate::tray::temp_text(v as f64, use_f));
+            ui.add_space(10.0);
+        }
         let col_w = (w - 20.0 - 4.0 * ui.spacing().item_spacing.x) / 3.0;
         ui.horizontal_top(|ui| {
             vpanel(ui, |ui| {
@@ -591,11 +593,15 @@ impl App {
                 if s.battery.present {
                     info_row(ui, "Battery", format!("{:.2} V · {:.2} A · {:.1} W", s.battery.voltage, s.battery.amps, s.battery.watts));
                 }
-                ui.label(RichText::new("Voltage").color(text_dim()));
+                if !r.voltages.is_empty() {
+                    ui.label(RichText::new("Voltage").color(text_dim()));
+                }
                 for (n, v) in r.voltages.iter().take(10) {
                     ui.label(RichText::new(format!("{}: {v:.3} V", trim(n, 26))).size(12.0));
                 }
-                ui.label(RichText::new("Current").color(text_dim()));
+                if !r.currents.is_empty() {
+                    ui.label(RichText::new("Current").color(text_dim()));
+                }
                 for (n, v) in r.currents.iter().take(10) {
                     ui.label(RichText::new(format!("{}: {v:.3} A", trim(n, 26))).size(12.0));
                 }

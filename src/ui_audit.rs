@@ -358,6 +358,7 @@ fn report(title: &str, mut list: Vec<String>) -> usize {
 
 #[test]
 fn ui_audit() {
+    let _turn = theme::ONE_AT_A_TIME.lock();
     // Such as NEATCRAFT_AUDIT_OS=mac, to check the pages another system gets
     if let Ok(os) = std::env::var("NEATCRAFT_AUDIT_OS") {
         crate::platform::preview_as(&os);
@@ -375,4 +376,103 @@ fn ui_audit() {
     }
     let counts = [report("Controls without a name", all.unnamed), report("Text too faint", all.faint), report("Targets under 24 points", all.small), report("Text running into text", all.overlap), report("Cut off at the edge", all.cut)];
     assert_eq!(counts, [0; 5], "names, faint text, small targets, overlaps, cut off: run with NEATCRAFT_AUDIT=1 to list them");
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec()
+}
+
+impl Page {
+    fn press(&mut self, k: egui::Key) {
+        self.draw(key(k, egui::Modifiers::NONE));
+        self.draw(vec![]);
+    }
+
+    /// Moves the keyboard to the first control whose name starts like this.
+    fn tab_to(&mut self, name: &str) {
+        for _ in 0..200 {
+            self.press(egui::Key::Tab);
+            let out = self.draw(vec![]);
+            let on = out.platform_output.accesskit_update.map(|u| (u.focus, u.nodes)).unwrap();
+            if on.1.iter().any(|(id, n)| *id == on.0 && n.label().is_some_and(|l| l.starts_with(name))) {
+                return;
+            }
+        }
+        panic!("Tab never reached {name:?}");
+    }
+}
+
+/// Tab has to get round every page and come back, with what it is on in view.
+#[test]
+fn tab_reaches_everything_in_view() {
+    let _turn = theme::ONE_AT_A_TIME.lock();
+    let mut lost = vec![];
+    for name in pages() {
+        let mut page = Page::open(&name, false, SIZES[1]);
+        page.settle();
+        let mut first = None;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..700 {
+            page.press(egui::Key::Tab);
+            // Scrolling to it takes a few frames
+            for _ in 0..10 {
+                page.draw(vec![]);
+            }
+            let Some(id) = page.ctx.memory(|m| m.focused()) else { continue };
+            if first == Some(id) {
+                break;
+            }
+            first.get_or_insert(id);
+            if !seen.insert(id) {
+                lost.push(format!("{name}: Tab goes in circles before it reaches the start"));
+                break;
+            }
+            let Some(r) = page.ctx.read_response(id) else { continue };
+            if r.interact_rect.width() < r.rect.width().min(20.0) || r.interact_rect.height() < r.rect.height().min(20.0) {
+                lost.push(format!("{name}: focus out of view at {:?}, shown {:?}", r.rect, r.interact_rect));
+            }
+        }
+        if seen.len() < 20 {
+            lost.push(format!("{name}: only {} stops", seen.len()));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+#[test]
+fn keys_work_the_controls() {
+    let _turn = theme::ONE_AT_A_TIME.lock();
+    let mut page = Page::open("smartcare", false, SIZES[0]);
+    page.settle();
+    page.tab_to("My Tools");
+    page.press(egui::Key::Enter);
+    assert!(matches!(page.app.page, crate::app::Page::Tools), "Enter opens a page");
+    page.tab_to("Settings");
+    page.press(egui::Key::Space);
+    assert!(matches!(page.app.page, crate::app::Page::Settings), "Space opens a page");
+    page.tab_to("Reduce motion");
+    page.press(egui::Key::Space);
+    assert!(page.app.p.settings.reduce_motion);
+
+    let mut page = Page::open("intel", false, SIZES[0]);
+    page.settle();
+    page.tab_to("Time shown");
+    page.press(egui::Key::ArrowLeft);
+    page.press(egui::Key::ArrowLeft);
+    assert_eq!(page.app.intel_ui.x.back, 1.0, "the arrow keys move the time");
+    page.tab_to("Map");
+    let before = page.app.intel_ui.map.center();
+    page.press(egui::Key::ArrowRight);
+    page.settle();
+    assert_ne!(page.app.intel_ui.map.center(), before, "the arrow keys move the map");
+
+    let mut page = Page::open("settings", false, SIZES[1]);
+    page.settle();
+    page.tab_to("Scrollable area");
+    page.tab_to("Scrollable area");
+    let top = page.settle();
+    page.press(egui::Key::PageDown);
+    let down = page.settle();
+    let first = |o: &egui::FullOutput| texts(o).iter().find(|t| t.text == "Appearance").map(|t| t.rect.top());
+    assert_ne!(first(&top), first(&down), "Page Down scrolls");
 }

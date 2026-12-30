@@ -590,7 +590,7 @@ impl App {
                 let p = ui.painter();
                 p.text(rect.left_top() + vec2(18.0, 22.0), Align2::LEFT_CENTER, "SCANNED FOR MALWARE", FontId::proportional(11.0), pal.text_faint);
                 p.text(rect.left_top() + vec2(18.0, 56.0), Align2::LEFT_CENTER, format!("{} items", m.scanned_items), FontId::proportional(30.0), pal.text);
-                p.text(rect.left_top() + vec2(18.0, 88.0), Align2::LEFT_CENTER, format!("{} threats found in {} scans", m.threats_found, m.scans), FontId::proportional(13.0), if m.threats_found > 0 { pal.warn } else { pal.good });
+                p.text(rect.left_top() + vec2(18.0, 88.0), Align2::LEFT_CENTER, format!("{} threats found in {} scans", m.threats_found, m.scans), FontId::proportional(13.0), if m.threats_found > 0 { pal.warn } else if m.scans == 0 { pal.text_dim } else { pal.good });
                 let last = m.last_scan.map(|t| format!("Last scan {}", ago(t))).unwrap_or_else(|| "No scans yet".into());
                 p.text(rect.left_top() + vec2(18.0, 122.0), Align2::LEFT_CENTER, last, FontId::proportional(13.0), pal.text_dim);
                 let c = pos2(rect.right() - 62.0, rect.center().y + 6.0);

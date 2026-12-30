@@ -1098,7 +1098,8 @@ impl App {
             }
         };
         // Short windows scroll the list. Notifications and Settings stay at the bottom.
-        let list_h = (ui.available_height() - 70.0).max(80.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let list_h = (ui.available_height() - 80.0).max(80.0);
         egui::ScrollArea::vertical().id_salt("nav_list").max_height(list_h).auto_shrink([false, false]).show_following(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);

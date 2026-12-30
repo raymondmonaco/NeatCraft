@@ -209,6 +209,15 @@ fn nothing_active(ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, host: &s
     ui.label(RichText::new(txt).size(12.0).color(col));
 }
 
+/// For a section with nothing to show: still on its way, or it didn't arrive.
+fn waiting(ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, what: &str) {
+    if pro.loading || pro.fetched_at == 0 {
+        ui.label(RichText::new(format!("Loading {what}…")).color(text_dim()));
+    } else {
+        ui.label(RichText::new(format!("Couldn't load {what}. Choose Refresh Official to try again.")).color(warn()));
+    }
+}
+
 impl App {
     pub fn page_weather_studio(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let wdata = self.weather.lock().ok().and_then(|w| w.data.clone());
@@ -336,8 +345,8 @@ impl App {
     // ------------------------------------------------------------ Tab 1: Official Dashboard
 
     fn wtab_home(&mut self, ui: &mut egui::Ui, wdata: Option<&weather::Weather>, pro: &weather_pro::ProWeatherData, use_f: bool) {
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("w_home_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Active NWS severe alert strip if present
             if let Some(top_alert) = pro.local_alerts.first() {
                 egui::Frame::new()
@@ -364,7 +373,10 @@ impl App {
             let Some(wd) = wdata else {
                 vpanel(ui, |ui| {
                     fill_width(ui);
-                    ui.label(RichText::new("Connecting to official NOAA / NWS and national meteorological agencies…").color(text_dim()));
+                    match self.weather.lock().ok().filter(|g| !g.loading).and_then(|g| g.error.clone()) {
+                        Some(e) => ui.label(RichText::new(format!("{e} Choose Refresh Official to try again.")).color(warn())),
+                        None => ui.label(RichText::new("Connecting to official NOAA / NWS and national meteorological agencies…").color(text_dim())),
+                    };
                 });
                 return;
             };
@@ -431,7 +443,7 @@ impl App {
                         ui.label(RichText::new(format!("Kp {:.2} (G{})", sp.kp_latest, sp.g_scale)).size(20.0).strong().color(accent()));
                         ui.label(RichText::new("NOAA Space Weather live").size(12.0).color(text_dim()));
                     } else {
-                        ui.label(RichText::new("Loading telemetry…").size(16.0).color(text_dim()));
+                        waiting(ui, pro, "air quality");
                     }
                 });
             });
@@ -1206,8 +1218,8 @@ impl App {
     // ------------------------------------------------------------ Tab 3: Alerts, SPC Outlooks, NHC & AFD
 
     fn wtab_alerts(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData) {
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("w_alerts_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Live NOAA SPC Outlooks (GeoJSON) + NHC Active Hurricanes
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
@@ -1295,7 +1307,7 @@ impl App {
                         });
                     });
                     let max_h = if self.weather_ui.show_full_afd { 320.0 } else { 110.0 };
-                    egui::ScrollArea::vertical().id_salt("afd_text_scroll").max_height(max_h).show_following(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("afd_text_scroll").auto_shrink([false, true]).max_height(max_h).show_following(ui, |ui| {
                         ui.label(RichText::new(&afd.text).monospace().size(11.0).color(text_dim()));
                     });
                 });
@@ -1346,8 +1358,8 @@ impl App {
     // ------------------------------------------------------------ Tab 4: Atmospheric Soundings & 5-Agency Models
 
     fn wtab_models(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, lat: f64, lon: f64, use_f: bool) {
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("w_models_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Vertical Atmospheric Sounding (NOAA GFS 1000 -> 200 hPa)
             vpanel(ui, |ui| {
                 fill_width(ui);
@@ -1390,7 +1402,7 @@ impl App {
                         p.add(Shape::line(d_pts, Stroke::new(2.2_f32, Color32::from_rgb(18, 194, 185))));
                     }
                 } else {
-                    ui.label(RichText::new("Loading NOAA GFS vertical atmospheric sounding…").color(text_dim()));
+                    waiting(ui, pro, "the sounding");
                 }
             });
 
@@ -1407,7 +1419,7 @@ impl App {
                     });
                 });
                 if pro.models.is_empty() {
-                    ui.label(RichText::new("Loading official national agency model curves…").color(text_dim()));
+                    waiting(ui, pro, "the model forecasts");
                 } else {
                     ui.label(RichText::new("NOAA GFS, NOAA HRRR, ECMWF, DWD ICON and ECCC GEM").size(12.0).color(text_dim()));
                     let (mr, _) = ui.allocate_exact_size(vec2(w - 56.0, 140.0), Sense::hover());
@@ -1485,8 +1497,8 @@ impl App {
     // ------------------------------------------------------------ Tab 5: Aviation (AWC), Space Weather (SWPC), Air Quality & Winter
 
     fn wtab_ground(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, use_f: bool) {
-        let w = ui.available_width();
         egui::ScrollArea::vertical().id_salt("w_ground_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Row 1: NOAA Aviation Weather Center (Global METAR + TAF) & NOAA Space Weather Prediction Center (SWPC)
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
@@ -1538,7 +1550,7 @@ impl App {
                             ui.label(RichText::new(&st.raw_metar).monospace().size(11.0).color(accent()));
                         }
                     } else {
-                        ui.label(RichText::new("Loading nearest ICAO airport METAR/TAF from aviationweather.gov…").color(text_dim()));
+                        waiting(ui, pro, "the nearest airport report");
                     }
                 });
 
@@ -1564,7 +1576,7 @@ impl App {
                             neatcraft_spline(ui.painter(), kr.shrink(4.0), &sp.kp_history, 9.0, kcol, true, true);
                         }
                     } else {
-                        ui.label(RichText::new("Loading NOAA SWPC space weather & aurora scales…").color(text_dim()));
+                        waiting(ui, pro, "space weather");
                     }
                 });
             });
@@ -1589,7 +1601,7 @@ impl App {
                             neatcraft_spline(ui.painter(), ar.shrink(4.0), &aq.hourly_aqi, 200.0, Color32::from_rgb(rgb_c[0], rgb_c[1], rgb_c[2]), true, true);
                         }
                     } else {
-                        ui.label(RichText::new("Loading Air Quality & Smoke telemetry…").color(text_dim()));
+                        waiting(ui, pro, "air quality");
                     }
                 });
 
@@ -1620,7 +1632,7 @@ impl App {
                 fill_width(ui);
                 section_title(ui, "Winter Precipitation Type, Snowfall & Freezing Level · NOAA GFS (Next 24h)");
                 if pro.winter.is_empty() {
-                    ui.label(RichText::new("Loading hourly precipitation type breakdown…").color(text_dim()));
+                    waiting(ui, pro, "the hourly snow and rain forecast");
                 } else {
                     for h in pro.winter.iter().take(12) {
                         let t_lbl = h.time.split('T').nth(1).unwrap_or(&h.time);
@@ -1697,7 +1709,6 @@ impl App {
     // ------------------------------------------------------------ Tab 7: Saved Locations (Up to 2,000)
 
     fn wtab_locations(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
         vpanel(ui, |ui| {
             fill_width(ui);
             section_title(ui, "Find & Add Location (Supports up to 2,000 Saved Locations)");
