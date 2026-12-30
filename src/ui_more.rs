@@ -73,7 +73,7 @@ impl App {
                 self.p.stats.record(Cat::SpaceLens, c.items, removed.max(c.bytes));
                 self.dirty = true;
                 if failed.is_empty() {
-                    self.toast(format!("Moved {} items to the Trash · {}", c.items, human_bytes(removed.max(c.bytes))));
+                    self.toast(format!("Moved {} items to the {} · {}", c.items, crate::platform::os().trash(), human_bytes(removed.max(c.bytes))));
                 } else {
                     self.toast(format!("{} items couldn't be moved: {}", failed.len(), trim(&failed[0], 80)));
                 }
@@ -85,7 +85,7 @@ impl App {
         self.lens_poll();
         let t = ToolId::SpaceLens.tint();
         let time = self.t0.elapsed().as_secs_f32();
-        if ui.link(RichText::new("‹ Clutter").color(text_dim())).clicked() {
+        if back_link(ui, crate::tools::Module::Clutter.name()).clicked() {
             self.page = Page::Module(crate::tools::Module::Clutter);
         }
         if let Some(j) = self.lens.job.clone() {
@@ -107,7 +107,7 @@ impl App {
         if self.lens.tree.is_none() {
             ui.add_space(30.0);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 230.0), Sense::hover());
-            hero_orb(ui.painter(), r.center(), 82.0, t, "spacelens", time * 0.6);
+            hero_orb(ui.painter(), r.center(), 82.0, t, "spacelens", 0.0);
             centered_title(ui, "Space Lens", "See what takes up space as a map of bubbles, then remove what you don't need.");
             ui.add_space(10.0);
             ui.vertical_centered(|ui| {
@@ -150,7 +150,7 @@ impl App {
                     ui.label(RichText::new("›").color(text_faint()));
                 }
                 let name = if i == 0 { fsutil::display_path(p) } else { p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() };
-                if ui.link(RichText::new(trim(&name, 30)).color(if i + 1 == crumbs.len() { text() } else { text_dim() })).clicked() {
+                if ui.add(egui::Button::new(RichText::new(trim(&name, 30)).color(if i + 1 == crumbs.len() { text() } else { text_dim() })).frame(false).min_size(vec2(24.0, 24.0))).clicked() {
                     self.lens.at = p.clone();
                 }
             }
@@ -183,9 +183,9 @@ impl App {
                 .show(ui, |ui| {
                 ui.set_width(330.0);
                 ui.set_height(avail_h - 16.0);
-                egui::ScrollArea::vertical().id_salt("lens_list").auto_shrink([false, false]).show(ui, |ui| ui.vertical(|ui| {
+                egui::ScrollArea::vertical().id_salt("lens_list").auto_shrink([false, false]).show_following(ui, |ui| ui.vertical(|ui| {
                     for (i, k) in kids.iter().enumerate() {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover().union(Sense::CLICK));
                         let selected = self.lens.selected.contains(&k.path);
                         let hovered = self.lens.hover.as_ref() == Some(&k.path) || resp.hovered();
                         if selected {
@@ -195,13 +195,27 @@ impl App {
                         }
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(22.0, 22.0))));
                         let mut s = selected;
-                        if child.checkbox(&mut s, "").changed() {
+                        let tick = child.checkbox(&mut s, "");
+                        name_field(&tick, &format!("{}, {}", k.name, human_bytes(k.size)));
+                        if tick.changed() {
                             toggle = Some(k.path.clone());
                         }
                         let p = ui.painter();
                         p.circle_filled(pos2(rect.left() + 36.0, rect.center().y), 6.0, bubble_color(k, i));
-                        p.text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, trim(&k.name, 28), FontId::proportional(13.0), text());
-                        p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, human_bytes(k.size), FontId::proportional(12.0), text_dim());
+                        p.text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, trim(&k.name, 24), FontId::proportional(13.0), text());
+                        p.text(pos2(rect.right() - 32.0, rect.center().y), Align2::RIGHT_CENTER, human_bytes(k.size), FontId::proportional(12.0), text_dim());
+                        if k.is_dir {
+                            let or = egui::Rect::from_center_size(pos2(rect.right() - 15.0, rect.center().y), vec2(26.0, 26.0));
+                            let o = ui.interact(or, ui.id().with(("open", &k.path)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let o = named(o, egui::WidgetType::Button, format!("Open {}", k.name)).on_hover_text("Open folder");
+                            if o.hovered() {
+                                ui.painter().rect_filled(or, CornerRadius::same(5), subtle_hover());
+                            }
+                            ui.painter().text(or.center(), Align2::CENTER_CENTER, "›", FontId::proportional(18.0), text_dim());
+                            if o.clicked() {
+                                drill = Some(k.path.clone());
+                            }
+                        }
                         if resp.hovered() {
                             self.lens.hover = Some(k.path.clone());
                         }
@@ -232,7 +246,7 @@ impl App {
                 let col = bubble_color(n, i);
                 let selected = self.lens.selected.contains(&n.path);
                 let id = ui.id().with(("bubble", &n.path));
-                let resp = ui.interact(egui::Rect::from_center_size(c, vec2(rr * 1.6, rr * 1.6)), id, Sense::click());
+                let resp = ui.interact(egui::Rect::from_center_size(c, vec2(rr * 1.6, rr * 1.6)), id, Sense::hover().union(Sense::CLICK));
                 let hovered = resp.hovered() || self.lens.hover.as_ref() == Some(&n.path);
                 if resp.hovered() {
                     any_hover = true;
@@ -288,7 +302,7 @@ impl App {
                 let busy = self.lens.removing.is_some();
                 if busy {
                     ui.spinner();
-                } else if pill_button(ui, "Move to Trash", t).clicked() {
+                } else if pill_button(ui, &format!("Move to {}", crate::platform::os().trash()), t).clicked() {
                     if self.lens.selected.is_empty() {
                         self.toast("Select bubbles or rows first.");
                     } else {
@@ -305,7 +319,7 @@ impl App {
                     }
                 }
                 ui.label(RichText::new(format!("{} selected · {}", self.lens.selected.len(), human_bytes(sel_size))).color(text_dim()));
-                if !self.lens.selected.is_empty() && ui.small_button("Clear").clicked() {
+                if !self.lens.selected.is_empty() && ui.button("Clear").clicked() {
                     self.lens.selected.clear();
                 }
             });
@@ -319,13 +333,12 @@ impl App {
 
     pub fn page_screen(&mut self, ui: &mut egui::Ui) {
         let t = ToolId::ScreenClean.tint();
-        let time = self.t0.elapsed().as_secs_f32();
         ui.add_space(30.0);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 240.0), Sense::hover());
-        hero_orb(ui.painter(), r.center(), 84.0, t, "screen", time * 0.6);
+        hero_orb(ui.painter(), r.center(), 84.0, t, "screen", 0.0);
         centered_title(ui, "Screen Cleaning Mode", "Covers the screen and ignores clicks and typing for two minutes so you can wipe your display and keyboard.");
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("To finish early, hold ⌘ Command + Esc for half a second.").color(text_dim()));
+            ui.label(RichText::new(format!("To finish early, hold {} for half a second.", crate::platform::os().exit_keys())).color(text_dim()));
             if let Some(ts) = self.p.last_screen_clean {
                 ui.label(RichText::new(format!("Last cleaned {}", crate::ui_home::ago(ts))).size(12.0).color(text_faint()));
             }
@@ -340,7 +353,7 @@ impl App {
     pub fn screen_clean_overlay(&mut self, ctx: &egui::Context) {
         let Some(sc) = self.screen.as_mut() else { return };
         let elapsed = sc.start.elapsed().as_secs_f32();
-        let holding = ctx.input(|i| i.modifiers.command && i.key_down(egui::Key::Escape));
+        let holding = ctx.input(|i| crate::platform::os().exit_modifier(&i.modifiers) && i.key_down(egui::Key::Escape));
         if holding {
             if sc.held.is_none() {
                 sc.held = Some(Instant::now());
@@ -362,7 +375,7 @@ impl App {
             let secs = left.ceil() as u32;
             p.text(c, Align2::CENTER_CENTER, format!("{:02}:{:02}", secs / 60, secs % 60), FontId::proportional(54.0), with_alpha(Color32::WHITE, 230));
             p.text(c + vec2(0.0, 170.0), Align2::CENTER_CENTER, "Screen cleaning in progress · clicks and keys are ignored", FontId::proportional(16.0), with_alpha(Color32::WHITE, 150));
-            p.text(c + vec2(0.0, 196.0), Align2::CENTER_CENTER, "Hold ⌘ Command + Esc to finish early", FontId::proportional(13.0), with_alpha(Color32::WHITE, 100));
+            p.text(c + vec2(0.0, 196.0), Align2::CENTER_CENTER, format!("Hold {} to finish early", crate::platform::os().exit_keys()), FontId::proportional(13.0), with_alpha(Color32::WHITE, 100));
             if hold > 0.0 {
                 ring_gauge(p, c, 134.0, 3.0, (hold / SCREEN_EXIT_HOLD).min(1.0), good());
             }
@@ -384,13 +397,13 @@ impl App {
         ui.add_space(8.0);
         let before = serde_json::to_string(&self.p.settings).unwrap_or_default();
         let icon_id = self.app_icon.as_ref().map(|t| t.id());
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let w = ui.available_width().min(820.0);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = (ui.available_width() - 30.0).min(820.0);
             let s = &mut self.p.settings;
             vpanel(ui, |ui| {
                 ui.set_width(w);
                 section_title(ui, "Appearance");
-                ui.label(RichText::new("Matches the ArtCraft suite design system. You can also switch anytime from the top bar or bottom status bar.").color(text_dim()));
+                ui.label(RichText::new("You can also switch between light and dark from the top bar.").color(text_dim()));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut s.theme_mode, ThemeMode::Light, "ArtCraft Light (Default)");
@@ -413,10 +426,21 @@ impl App {
                             crate::theme::set_accent(rgb);
                         }
                     }
-                    if ui.color_edit_button_srgb(&mut s.theme_accent).changed() {
+                    if ui.color_edit_button_srgb(&mut s.theme_accent).called("Your own accent color").changed() {
                         crate::theme::set_accent(s.theme_accent);
                     }
                 });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Text size:").color(text_dim()));
+                    for pct in [90, 100, 110, 125, 150] {
+                        let size = pct as f32 / 100.0;
+                        if ui.selectable_label((s.text_size - size).abs() < 0.01, format!("{pct}%")).clicked() {
+                            s.text_size = size;
+                        }
+                    }
+                });
+                ui.checkbox(&mut s.reduce_motion, "Reduce motion").on_hover_text("Leaves out animations that only decorate, such as drifting wind lines and glides on the map.");
             });
             ui.add_space(10.0);
             let mut export_profile = false;
@@ -427,8 +451,8 @@ impl App {
             let mut set_detected_sync: Option<String> = None;
             vpanel(ui, |ui| {
                 ui.set_width(w);
-                section_title(ui, "Cross-Device Sync (macOS · Windows · Linux)");
-                ui.label(RichText::new(format!("Running on {}. Syncs your theme, saved weather locations (up to 2,000), tasks, network rules, battery history, and AES-256-GCM encrypted Password Vault across Mac, Windows, and Linux.", crate::sync::current_os_label())).size(12.0).color(text_dim()));
+                section_title(ui, "Sync Between Your Computers");
+                ui.label(RichText::new("Keeps your theme, saved weather locations (up to 2,000), tasks, network rules, battery history and encrypted Password Vault the same on every computer that uses this folder.").size(12.0).color(text_dim()));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     let cur = if s.cross_sync_folder.is_empty() { "Not configured".into() } else { fsutil::display_path(std::path::Path::new(&s.cross_sync_folder)) };
@@ -446,7 +470,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Detected cloud folders:").size(11.5).color(text_faint()));
                         for d in detected {
-                            if ui.small_button(format!("Use {}", d.provider)).clicked() {
+                            if ui.button(format!("Use {}", d.provider)).clicked() {
                                 set_detected_sync = Some(d.path.to_string_lossy().to_string());
                             }
                         }
@@ -473,7 +497,7 @@ impl App {
                     if ui.button("Import Profile JSON…").clicked() {
                         import_profile = true;
                     }
-                    ui.label(RichText::new("(Or drag & drop any .json profile or .app onto NeatCraft)").size(11.5).color(text_faint()));
+                    ui.label(RichText::new(crate::platform::os().drop_hint()).size(11.5).color(text_faint()));
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new("CLI / URL Scheme Automation: neatcraft --cmd snap:left | snap:max | capture:area | report   or   neatcraft://snap/left").size(11.5).color(text_dim()));
@@ -485,9 +509,10 @@ impl App {
                 ui.label(RichText::new("Remappable shortcut bindings used across Window Manager, Capture Studio and Quick Tasks.").size(12.0).color(text_dim()));
                 for sc in &mut s.shortcuts {
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut sc.enabled, "");
+                        let on = ui.checkbox(&mut sc.enabled, "");
+                        name_field(&on, &format!("{} shortcut", sc.label));
                         left_label(ui, 210.0, RichText::new(&sc.label).size(12.0));
-                        ui.add(egui::TextEdit::singleline(&mut sc.keys).desired_width(100.0));
+                        ui.add(field(&mut sc.keys, "").named(&format!("Keys for {}", sc.label)).desired_width(150.0));
                         ui.label(RichText::new(&sc.action).size(11.0).color(text_faint()));
                     });
                 }
@@ -499,7 +524,7 @@ impl App {
                 ui.label(RichText::new("Choose what one click of Smart Care checks.").color(text_dim()));
                 ui.checkbox(&mut s.smart_care_cleanup, "Cleanup: system junk");
                 ui.checkbox(&mut s.smart_care_protection, "Protection: quick malware scan");
-                ui.checkbox(&mut s.smart_care_performance, "Performance: maintenance tasks and login items");
+                ui.checkbox(&mut s.smart_care_performance, "Performance: maintenance tasks and startup items");
                 ui.checkbox(&mut s.smart_care_applications, "Applications: app updates");
                 ui.checkbox(&mut s.smart_care_clutter, "Clutter: duplicate downloads and large files");
                 ui.horizontal(|ui| {
@@ -508,7 +533,7 @@ impl App {
                         for d in [3u32, 7, 14, 30] {
                             ui.selectable_value(&mut s.smart_care_reminder_days, d, format!("{d} days"));
                         }
-                    });
+                    }).response.called("Days between reminders");
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.screen_clean_reminder, "Remind me to clean my screen every");
@@ -516,21 +541,23 @@ impl App {
                         for d in [7u32, 14, 30] {
                             ui.selectable_value(&mut s.screen_clean_reminder_days, d, format!("{d} days"));
                         }
-                    });
+                    }).response.called("Days between screen cleaning reminders");
                 });
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
                 ui.set_width(w);
-                section_title(ui, "Menu bar and monitor");
-                ui.checkbox(&mut s.menu_bar_enabled, "Show NeatCraft in the menu bar");
+                section_title(ui, &if crate::platform::os().has_bar() { format!("{} and monitor", crate::platform::os().bar_title()) } else { "Monitor".to_string() });
+                if crate::platform::os().has_bar() {
+                    ui.checkbox(&mut s.menu_bar_enabled, format!("Show NeatCraft in the {}", crate::platform::os().bar()));
+                }
                 ui.checkbox(&mut s.core_style_split, "Color performance and efficiency cores differently");
                 ui.horizontal(|ui| {
                     ui.label("Performance cores");
-                    ui.color_edit_button_srgb(&mut s.perf_core_color);
+                    ui.color_edit_button_srgb(&mut s.perf_core_color).called("Performance core color");
                     ui.add_space(10.0);
                     ui.label("Efficiency cores");
-                    ui.color_edit_button_srgb(&mut s.eff_core_color);
+                    ui.color_edit_button_srgb(&mut s.eff_core_color).called("Efficiency core color");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Temperatures in");
@@ -554,7 +581,7 @@ impl App {
                     if ui.button("Edit Rules…").clicked() {
                         open_rules = true;
                     }
-                    if ui.button("Customize Menu Bar…").clicked() {
+                    if crate::platform::os().has_bar() && ui.button(format!("Customize {}…", crate::platform::os().bar_title())).clicked() {
                         open_bar = true;
                     }
                 });
@@ -564,10 +591,10 @@ impl App {
             vpanel(ui, |ui| {
                 ui.set_width(w);
                 section_title(ui, "Your data");
-                ui.label(RichText::new(format!("Settings and activity are kept on this Mac in {}.", fsutil::display_path(&crate::state::Persisted::path()))).color(text_dim()));
+                ui.label(RichText::new(format!("Settings and activity are kept on this {} in {}.", crate::platform::os().computer(), fsutil::display_path(&crate::state::Persisted::path()))).color(text_dim()));
                 ui.label(RichText::new("NeatCraft asks the internet only for weather, your public IP address, app updates, and zero-knowledge k-anonymity password breach prefix checks.").color(text_dim()));
                 ui.horizontal(|ui| {
-                    if ui.button("Show in Finder").clicked() {
+                    if ui.button(crate::platform::os().reveal()).clicked() {
                         fsutil::reveal(&crate::state::Persisted::path());
                     }
                     if ui.button("Reset My Activity").clicked() {
@@ -605,9 +632,11 @@ impl App {
                         }
                     });
                 });
-                if !self.update_status.is_empty() {
+                ui.add_space(4.0);
+                ui.checkbox(&mut self.p.settings.auto_update_check, "Check for NeatCraft updates automatically (NeatCraft always asks before downloading)");
+                if let Some((line, col)) = self.update_summary() {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&self.update_status).size(12.0).color(good()));
+                    ui.label(RichText::new(line).size(12.0).color(col));
                 }
             });
             if let Some(dir) = set_detected_sync {
@@ -615,7 +644,7 @@ impl App {
                 match crate::sync::sync_now(&mut self.p, std::path::Path::new(&dir)) {
                     Ok(rep) => {
                         self.dirty = true;
-                        self.toast(format!("Cross-device sync active ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, if rep.vault_synced { ", Vault synced" } else { "" }));
+                        self.toast(format!("Cross-device sync active ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, match &rep.vault_problem { Some(p) => format!(". {p}"), None if rep.vault_synced => ", Vault synced".into(), None => String::new() }));
                     }
                     Err(e) => self.toast(e),
                 }
@@ -626,7 +655,7 @@ impl App {
                     match crate::sync::sync_now(&mut self.p, std::path::Path::new(&dir)) {
                         Ok(rep) => {
                             self.dirty = true;
-                            self.toast(format!("Synced with {} ({} locations, {} tasks merged).", rep.peer_os.unwrap_or_else(|| "shared folder".into()), rep.merged_locations, rep.merged_tasks));
+                            self.toast(format!("Synced with {} ({} locations, {} tasks merged).", if rep.peer_os.is_some() { "your other computer" } else { "the shared folder" }, rep.merged_locations, rep.merged_tasks));
                         }
                         Err(e) => self.toast(e),
                     }
@@ -638,7 +667,7 @@ impl App {
                     Ok(rep) => {
                         crate::theme::set_accent(self.p.settings.theme_accent);
                         self.dirty = true;
-                        self.toast(format!("Synced across devices ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, if rep.vault_synced { ", Vault synced" } else { "" }));
+                        self.toast(format!("Synced across devices ({} locations, {} tasks merged{}).", rep.merged_locations, rep.merged_tasks, match &rep.vault_problem { Some(p) => format!(". {p}"), None if rep.vault_synced => ", Vault synced".into(), None => String::new() }));
                     }
                     Err(e) => self.toast(e),
                 }
@@ -663,7 +692,7 @@ impl App {
             if export_profile {
                 match self.p.export_profile_json() {
                     Ok(json) => {
-                        let dst = fsutil::hp("Desktop/NeatCraft-Profile.json");
+                        let dst = crate::platform::desktop_dir().join("NeatCraft-Profile.json");
                         if std::fs::write(&dst, json).is_ok() {
                             self.toast(format!("Exported profile to {}", fsutil::display_path(&dst)));
                             fsutil::reveal(&dst);
@@ -673,13 +702,13 @@ impl App {
                 }
             }
             if import_profile {
-                let src = fsutil::hp("Desktop/NeatCraft-Profile.json");
+                let src = crate::platform::desktop_dir().join("NeatCraft-Profile.json");
                 match std::fs::read_to_string(&src) {
                     Ok(raw) => match self.p.import_profile_json(&raw) {
                         Ok(()) => {
                             crate::theme::set_accent(self.p.settings.theme_accent);
                             self.dirty = true;
-                            self.toast("Imported profile from Desktop/NeatCraft-Profile.json.");
+                            self.toast("Imported NeatCraft-Profile.json from your desktop.");
                         }
                         Err(e) => self.toast(e),
                     },
@@ -697,9 +726,7 @@ impl App {
                 }
             }
             if check_updates {
-                self.p.last_update_check = Some(now_secs());
-                self.update_status = format!("NeatCraft v{} is up to date (checked {}).", env!("CARGO_PKG_VERSION"), chrono::Local::now().format("%H:%M"));
-                self.dirty = true;
+                self.show_update();
             }
             if open_rules {
                 self.page = Page::Tool(ToolId::Monitor);

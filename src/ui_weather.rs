@@ -30,6 +30,7 @@ use std::time::Instant;
 pub enum WeatherTab {
     Home,
     Radar,
+    Flights,
     Alerts,
     Models,
     Ground,
@@ -38,9 +39,10 @@ pub enum WeatherTab {
 }
 
 impl WeatherTab {
-    pub const ALL: [WeatherTab; 7] = [
+    pub const ALL: [WeatherTab; 8] = [
         WeatherTab::Home,
         WeatherTab::Radar,
+        WeatherTab::Flights,
         WeatherTab::Alerts,
         WeatherTab::Models,
         WeatherTab::Ground,
@@ -51,6 +53,7 @@ impl WeatherTab {
         match self {
             WeatherTab::Home => "Dashboard",
             WeatherTab::Radar => "Radar & Satellite",
+            WeatherTab::Flights => "Live Flights",
             WeatherTab::Alerts => "Alerts, SPC & NHC",
             WeatherTab::Models => "Soundings & Models",
             WeatherTab::Ground => "Aviation, Air & Space",
@@ -72,6 +75,7 @@ pub struct WeatherUiState {
     pub tiles: TileCache,
     pub tex_cache: HashMap<String, egui::TextureHandle>,
     pub tab: WeatherTab,
+    pub flights: crate::ui_flights::FlightsUi,
 
     // Map & Official Radar controls (Interactive pan/zoom/multi-layer stack)
     pub map_lat: f64,
@@ -123,6 +127,7 @@ impl Default for WeatherUiState {
             tiles: Arc::new(Mutex::new(HashMap::new())),
             tex_cache: HashMap::new(),
             tab: WeatherTab::Home,
+            flights: Default::default(),
             map_lat: 39.8283,
             map_lon: -98.5795,
             map_zoom: 6,
@@ -192,6 +197,27 @@ fn compass(deg: f64) -> &'static str {
     DIRS[((deg.rem_euclid(360.0) / 45.0).round() as usize) % 8]
 }
 
+/// Says that nothing is active only when the agency answered. No answer is not an all-clear.
+fn nothing_active(ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, host: &str, all_clear: &str) {
+    let source = pro.sources.iter().find(|s| s.host.ends_with(host));
+    let (txt, col) = match source {
+        Some(s) if s.online => (all_clear.to_string(), good()),
+        Some(s) => (format!("Couldn't check: {} didn't answer. Choose Refresh Official to try again.", s.host), warn()),
+        None if pro.loading => ("Checking…".to_string(), text_dim()),
+        None => ("Not checked yet.".to_string(), text_dim()),
+    };
+    ui.label(RichText::new(txt).size(12.0).color(col));
+}
+
+/// For a section with nothing to show: still on its way, or it didn't arrive.
+fn waiting(ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, what: &str) {
+    if pro.loading || pro.fetched_at == 0 {
+        ui.label(RichText::new(format!("Loading {what}…")).color(text_dim()));
+    } else {
+        ui.label(RichText::new(format!("Couldn't load {what}. Choose Refresh Official to try again.")).color(warn()));
+    }
+}
+
 impl App {
     pub fn page_weather_studio(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let wdata = self.weather.lock().ok().and_then(|w| w.data.clone());
@@ -222,24 +248,18 @@ impl App {
         // Top Bar: Title, Place, Official Agency Badge, Alerts, Controls
         ui.horizontal(|ui| {
             ui.label(RichText::new("Weather Studio").size(24.0).strong());
-            ui.label(RichText::new(format!("· {cur_place}")).size(14.0).color(text_dim()));
-            if let Some(wd) = &wdata {
-                if !wd.source_short.is_empty() {
-                    badge(ui, &format!("OFFICIAL · {}", wd.source_short), good());
-                }
-            }
-            if !pro.local_alerts.is_empty() {
-                badge(ui, &format!("{} ALERT(S)", pro.local_alerts.len()), bad());
-            }
-            if self.p.settings.weather_storm_mode {
-                badge(ui, "STORM MODE", warn());
-            }
+            // The buttons on the right come first; a long place name gives way to them
+            let room = (ui.available_width() - 380.0).max(60.0);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(RichText::new(format!("· {cur_place}")).size(14.0).color(text_dim())).truncate()).on_hover_text(&cur_place);
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if action_button(ui, if pro.loading { "Updating…" } else { "Refresh Official" }, true).clicked() && !pro.loading {
                     weather::refresh(&self.weather, cur_lat, cur_lon, cur_place.clone());
                     weather_pro::spawn_pro_refresh(self.weather_ui.pro.clone(), cur_lat, cur_lon);
                 }
-                if ui.small_button(if use_f { "°F" } else { "°C" }).on_hover_text("Toggle Fahrenheit / Celsius").clicked() {
+                if ui.button(if use_f { "°F" } else { "°C" }).on_hover_text("Toggle Fahrenheit / Celsius").clicked() {
                     self.p.settings.weather_use_f = !use_f;
                     self.dirty = true;
                 }
@@ -251,7 +271,7 @@ impl App {
                     }
                     self.dirty = true;
                 }
-                if cur_lat != 0.0 && ui.small_button("★ Save Place").clicked() {
+                if cur_lat != 0.0 && ui.button("★ Save Place").clicked() {
                     if self.p.settings.saved_locations.len() >= 2000 {
                         self.toast("Reached maximum of 2,000 saved locations.");
                     } else if !self.p.settings.saved_locations.iter().any(|l| (l.lat - cur_lat).abs() < 0.02 && (l.lon - cur_lon).abs() < 0.02) {
@@ -270,8 +290,26 @@ impl App {
             });
         });
 
+        if wdata.as_ref().is_some_and(|w| !w.source_short.is_empty()) || !pro.local_alerts.is_empty() || self.p.settings.weather_storm_mode {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(wd) = &wdata {
+                    if !wd.source_short.is_empty() {
+                        badge(ui, &format!("OFFICIAL · {}", wd.source_short), good());
+                    }
+                }
+                if !pro.local_alerts.is_empty() {
+                    badge(ui, &if pro.local_alerts.len() == 1 { "1 ALERT".to_string() } else { format!("{} ALERTS", pro.local_alerts.len()) }, bad());
+                }
+                if self.p.settings.weather_storm_mode {
+                    badge(ui, "STORM MODE", warn());
+                }
+            });
+        }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            // Tight enough for every tab to fit on one line at the default window size.
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 7.0;
             for t in WeatherTab::ALL {
                 let lbl = match t {
                     WeatherTab::Locations => format!("{} ({})", t.label(), self.p.settings.saved_locations.len()),
@@ -280,7 +318,7 @@ impl App {
                         if pro.sources.is_empty() {
                             t.label().to_string()
                         } else {
-                            format!("{} ({online}/{})", t.label(), pro.sources.len())
+                            format!("{} ({online}/{})", t.label(), pro.sources.iter().filter(|s| !s.on_demand).count())
                         }
                     }
                     _ => t.label().to_string(),
@@ -295,6 +333,7 @@ impl App {
         match self.weather_ui.tab {
             WeatherTab::Home => self.wtab_home(ui, wdata.as_ref(), &pro, use_f),
             WeatherTab::Radar => self.wtab_radar(ui, ctx, wdata.as_ref(), &pro),
+            WeatherTab::Flights => self.wtab_flights(ui, (cur_lat, cur_lon)),
             WeatherTab::Alerts => self.wtab_alerts(ui, &pro),
             WeatherTab::Models => self.wtab_models(ui, &pro, cur_lat, cur_lon, use_f),
             WeatherTab::Ground => self.wtab_ground(ui, &pro, use_f),
@@ -306,8 +345,8 @@ impl App {
     // ------------------------------------------------------------ Tab 1: Official Dashboard
 
     fn wtab_home(&mut self, ui: &mut egui::Ui, wdata: Option<&weather::Weather>, pro: &weather_pro::ProWeatherData, use_f: bool) {
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("w_home_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("w_home_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Active NWS severe alert strip if present
             if let Some(top_alert) = pro.local_alerts.first() {
                 egui::Frame::new()
@@ -316,32 +355,35 @@ impl App {
                     .stroke(Stroke::new(1.0_f32, bad()))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
-                        ui.set_width(w - 28.0);
+                        fill_width(ui);
                         ui.horizontal(|ui| {
                             badge(ui, &top_alert.severity.to_uppercase(), bad());
-                            ui.label(RichText::new(&top_alert.event).strong().color(bad()));
-                            ui.label(RichText::new(trim(&top_alert.headline, 86)).size(12.0));
+                            ui.label(RichText::new(&top_alert.event).strong().color(readable_on(bad(), lerp_color(bg(), bad(), 0.3))));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("View Alerts ›").clicked() {
+                                if ui.button("View Alerts ›").clicked() {
                                     self.weather_ui.tab = WeatherTab::Alerts;
                                 }
                             });
                         });
+                        ui.label(RichText::new(&top_alert.headline).size(12.0));
                     });
                 ui.add_space(8.0);
             }
 
             let Some(wd) = wdata else {
                 vpanel(ui, |ui| {
-                    ui.set_width(w - 28.0);
-                    ui.label(RichText::new("Connecting to official NOAA / NWS and national meteorological agencies…").color(text_dim()));
+                    fill_width(ui);
+                    match self.weather.lock().ok().filter(|g| !g.loading).and_then(|g| g.error.clone()) {
+                        Some(e) => ui.label(RichText::new(format!("{e} Choose Refresh Official to try again.")).color(warn())),
+                        None => ui.label(RichText::new("Connecting to official NOAA / NWS and national meteorological agencies…").color(text_dim())),
+                    };
                 });
                 return;
             };
 
             // Official Provenance Strip
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
                     badge(ui, "OFFICIAL FEED", good());
                     ui.label(RichText::new(if wd.source.is_empty() { "Official Meteorological Agency" } else { &wd.source }).size(12.0).strong());
@@ -349,7 +391,7 @@ impl App {
                         ui.label(RichText::new(format!("· NEXRAD Site {}", wd.radar_station)).size(11.5).color(text_dim()));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.link("Inspect All Official Sources ›").clicked() {
+                        if text_link(ui, "Inspect All Official Sources ›").clicked() {
                             self.weather_ui.tab = WeatherTab::Sources;
                         }
                     });
@@ -360,37 +402,37 @@ impl App {
             let c = &wd.current;
             // Top KPI Strip (4 ArtCraft cards)
             let gap = 10.0;
-            let cw = ((w - 28.0 - gap * 3.0) / 4.0 - 24.0).max(150.0);
+            let cw = (w - gap * 3.0) / 4.0 - 30.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 // Card 1: Current Temp
                 vpanel(ui, |ui| {
                     ui.set_width(cw);
-                    ui.label(RichText::new("OFFICIAL OBSERVATION").size(10.0).color(text_faint()));
+                    ui.label(RichText::new("OFFICIAL OBSERVATION").size(11.0).color(text_faint()));
                     ui.label(RichText::new(fmt_temp(c.temp, use_f)).size(30.0).strong());
                     ui.label(RichText::new(format!("{} · Feels {}", weather::describe(c.code), fmt_temp(c.feels, use_f))).size(12.0).color(text_dim()));
                 });
                 // Card 2: Wind & Pressure
                 vpanel(ui, |ui| {
                     ui.set_width(cw);
-                    ui.label(RichText::new("WIND & BAROMETER").size(10.0).color(text_faint()));
-                    ui.label(RichText::new(format!("{:.0} km/h {}", c.wind, compass(c.wind_dir))).size(22.0).strong());
-                    ui.label(RichText::new(format!("{:.0} hPa · Vis {:.1} km", c.pressure, c.visibility_km)).size(12.0).color(text_dim()));
+                    ui.label(RichText::new("WIND & BAROMETER").size(11.0).color(text_faint()));
+                    ui.label(RichText::new(format!("{} {}", weather::fmt_wind(c.wind, use_f), compass(c.wind_dir))).size(22.0).strong());
+                    ui.label(RichText::new(format!("{:.0} hPa · Vis {}", c.pressure, if use_f { format!("{:.1} mi", c.visibility_km * 0.621371) } else { format!("{:.1} km", c.visibility_km) })).size(12.0).color(text_dim()));
                 });
                 // Card 3: Moisture & Sky
                 vpanel(ui, |ui| {
                     ui.set_width(cw);
-                    ui.label(RichText::new("MOISTURE & DEWPOINT").size(10.0).color(text_faint()));
+                    ui.label(RichText::new("MOISTURE & DEWPOINT").size(11.0).color(text_faint()));
                     ui.label(RichText::new(format!("{:.0}% RH", c.humidity)).size(22.0).strong());
                     ui.label(RichText::new(format!("Dew {} · Cloud {:.0}%", fmt_temp(c.dew_point, use_f), c.cloud)).size(12.0).color(text_dim()));
                 });
                 // Card 4: Air Quality & NOAA Space Weather
                 vpanel(ui, |ui| {
                     ui.set_width(cw);
-                    ui.label(RichText::new("AIR QUALITY & SPACE WX").size(10.0).color(text_faint()));
+                    ui.label(RichText::new("AIR QUALITY & SPACE WX").size(11.0).color(text_faint()));
                     if let Some(aq) = &pro.aqi {
                         let (cat, rgb_c) = aq.category();
-                        ui.label(RichText::new(format!("AQI {:.0} ({cat})", aq.us_aqi)).size(20.0).strong().color(Color32::from_rgb(rgb_c[0], rgb_c[1], rgb_c[2])));
+                        ui.label(RichText::new(format!("AQI {:.0} ({cat})", aq.us_aqi)).size(20.0).strong().color(readable(Color32::from_rgb(rgb_c[0], rgb_c[1], rgb_c[2]))));
                         let extra = pro
                             .space
                             .as_ref()
@@ -401,7 +443,7 @@ impl App {
                         ui.label(RichText::new(format!("Kp {:.2} (G{})", sp.kp_latest, sp.g_scale)).size(20.0).strong().color(accent()));
                         ui.label(RichText::new("NOAA Space Weather live").size(12.0).color(text_dim()));
                     } else {
-                        ui.label(RichText::new("Loading telemetry…").size(16.0).color(text_dim()));
+                        waiting(ui, pro, "air quality");
                     }
                 });
             });
@@ -410,11 +452,11 @@ impl App {
             if !wd.detailed_periods.is_empty() {
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width(w - 28.0);
+                    fill_width(ui);
                     ui.horizontal(|ui| {
                         section_title(ui, &format!("Official NOAA / NWS Meteorologist Forecast ({})", wd.office));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if pro.afd.is_some() && ui.link("Read Full Area Forecast Discussion (AFD) ›").clicked() {
+                            if pro.afd.is_some() && text_link(ui, "Read Full Area Forecast Discussion (AFD) ›").clicked() {
                                 self.weather_ui.tab = WeatherTab::Alerts;
                             }
                         });
@@ -440,7 +482,7 @@ impl App {
             ui.add_space(10.0);
             // Hourly Temperature & Precipitation Probability spline chart
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Next 24 Hours · Official Hourly Temperature & Precipitation Probability");
                 let temps: Vec<f32> = wd.hours.iter().take(24).map(|h| if use_f { (h.temp * 9.0 / 5.0 + 32.0) as f32 } else { h.temp as f32 }).collect();
                 let rains: Vec<f32> = wd.hours.iter().take(24).map(|h| h.rain as f32).collect();
@@ -455,7 +497,7 @@ impl App {
                     badge(ui, "Temperature", Color32::from_rgb(245, 166, 35));
                     badge(ui, "Precip %", Color32::from_rgb(18, 194, 185));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.link("Open Live NOAA / ECCC / NASA Radar ›").clicked() {
+                        if text_link(ui, "Open Live NOAA / ECCC / NASA Radar ›").clicked() {
                             self.weather_ui.tab = WeatherTab::Radar;
                         }
                     });
@@ -470,19 +512,19 @@ impl App {
                     section_title(ui, "7-Day Official Extended Forecast");
                     for d in &wd.days {
                         ui.horizontal(|ui| {
-                            left_label(ui, 92.0, RichText::new(&d.date).strong());
+                            left_label(ui, 92.0, RichText::new(chrono::NaiveDate::parse_from_str(&d.date, "%Y-%m-%d").map(|x| x.format("%a %b %-d").to_string()).unwrap_or_else(|_| d.date.clone())).strong());
                             left_label(ui, 130.0, RichText::new(weather::describe(d.code)).size(12.0).color(text_dim()));
-                            left_label(ui, 72.0, RichText::new(format!("☂ {:.0}%", d.rain)).size(12.0).color(Color32::from_rgb(18, 194, 185)));
+                            left_label(ui, 72.0, RichText::new(format!("☂ {:.0}%", d.rain)).size(12.0).color(readable(Color32::from_rgb(18, 194, 185))));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.label(RichText::new(format!("{} / {}", fmt_temp(d.max, use_f), fmt_temp(d.min, use_f))).strong());
-                                ui.label(RichText::new(format!("Wind {:.0} km/h", d.wind)).size(11.0).color(text_faint()));
+                                ui.label(RichText::new(format!("Wind {}", weather::fmt_wind(d.wind, use_f))).size(11.0).color(text_faint()));
                             });
                         });
                     }
                 });
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.38 - 34.0).max(240.0));
+                    fill_width(ui);
                     section_title(ui, "NOAA Astronomy & Stargazing");
                     let (phase, illum) = weather::moon_phase(fsutil::now_secs());
                     ui.label(RichText::new(format!("Moon: {} ({:.0}% illuminated)", weather::moon_name(phase), illum * 100.0)).strong());
@@ -519,7 +561,7 @@ impl App {
     ) {
         // Compute floating HUD rects up-front so pointer events over controls never trigger map drag/zoom
         let layers_btn_rect = Rect::from_min_size(pos2(rect.left() + 12.0, rect.bottom() - 56.0), vec2(118.0, 44.0));
-        let drawer_h = (rect.height() - 124.0).clamp(240.0, 395.0);
+        let drawer_h = (rect.height() - 124.0).clamp(180.0, 395.0);
         let drawer_rect = Rect::from_min_size(
             pos2(rect.left() + 12.0, (layers_btn_rect.top() - drawer_h - 8.0).max(rect.top() + 44.0)),
             vec2(296.0_f32.min(rect.width() - 24.0), drawer_h),
@@ -537,6 +579,8 @@ impl App {
             });
 
         let resp = ui.interact(rect, ui.id().with(("radar_pane", pane_id, rect.left() as i32)), Sense::click_and_drag());
+        name_field(&resp, "Weather map. The arrow keys move it, plus and minus zoom.");
+        keep_arrows(ui, &resp);
         let p = ui.painter_at(rect);
         let bg = if self.weather_ui.basemap == BasemapStyle::Light || self.weather_ui.basemap == BasemapStyle::Terrain {
             Color32::from_rgb(220, 228, 236)
@@ -593,7 +637,10 @@ impl App {
                 }
             }
 
-            // Keyboard arrow panning & +/- zoom when hovered over map
+        }
+        // The keys work when the keyboard is on the map, or the pointer is and nothing else has them
+        let on_map = resp.has_focus() || resp.hovered() && !over_hud && ui.memory(|m| m.focused().is_none());
+        if on_map && !ui.input(|i| i.modifiers.command) {
             let (mut pan_x, mut pan_y, mut kz) = (0.0_f64, 0.0_f64, 0i32);
             ui.input(|i| {
                 if i.key_pressed(egui::Key::ArrowLeft) { pan_x -= 90.0; }
@@ -745,7 +792,7 @@ impl App {
         }
 
         // Animated wind particles driven by live wind speed & direction
-        if self.weather_ui.show_wind_particles {
+        if self.weather_ui.show_wind_particles && !reduce_motion() {
             let t = self.t0.elapsed().as_secs_f32();
             let rad = (wind_dir as f32 + 180.0).to_radians();
             let spd = ((wind_spd as f32) * 1.4).clamp(14.0, 90.0);
@@ -927,9 +974,10 @@ impl App {
             + usize::from(self.weather_ui.show_wind_particles);
         let mut lbtn_ui = ui.new_child(egui::UiBuilder::new().max_rect(layers_btn_rect));
         let lbtn_resp = lbtn_ui.allocate_rect(layers_btn_rect, Sense::click());
+        let lbtn_resp = named_on(lbtn_resp, egui::WidgetType::Button, format!("Layers, {active_count} active"), self.weather_ui.layers_drawer_open).on_hover_cursor(egui::CursorIcon::PointingHand);
         let lp = lbtn_ui.painter();
         let lbg = if self.weather_ui.layers_drawer_open {
-            accent()
+            accent_fill()
         } else if lbtn_resp.hovered() {
             if is_dark() { Color32::from_rgb(38, 44, 56) } else { Color32::from_rgb(240, 245, 252) }
         } else {
@@ -969,14 +1017,14 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Map Type & Layers").size(13.5).strong().color(hud_fg));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
+                            if icon_button(ui, "✕", "Close").clicked() {
                                 self.weather_ui.layers_drawer_open = false;
                             }
                         });
                     });
                     ui.separator();
-                    egui::ScrollArea::vertical().id_salt("gmaps_layers_scroll").max_height(drawer_h - 68.0).show(ui, |ui| {
-                        ui.label(RichText::new("MAP TYPE").size(10.0).strong().color(text_faint()));
+                    egui::ScrollArea::vertical().id_salt("gmaps_layers_scroll").max_height(drawer_h - 68.0).show_following(ui, |ui| {
+                        ui.label(RichText::new("MAP TYPE").size(11.0).strong().color(text_faint()));
                         ui.horizontal_wrapped(|ui| {
                             for bm in BasemapStyle::ALL {
                                 if ui.selectable_label(self.weather_ui.basemap == bm, bm.label()).clicked() {
@@ -987,7 +1035,7 @@ impl App {
                             }
                         });
                         ui.add_space(6.0);
-                        ui.label(RichText::new("OFFICIAL WEATHER LAYERS (STACKABLE)").size(10.0).strong().color(text_faint()));
+                        ui.label(RichText::new("OFFICIAL WEATHER LAYERS (STACKABLE)").size(11.0).strong().color(text_faint()));
                         for l in RadarLayer::ALL {
                             let mut enabled = self.weather_ui.active_layers.contains(&l);
                             if ui.checkbox(&mut enabled, l.label()).changed() {
@@ -1001,7 +1049,7 @@ impl App {
                             }
                         }
                         ui.add_space(6.0);
-                        ui.label(RichText::new("MAP OVERLAYS").size(10.0).strong().color(text_faint()));
+                        ui.label(RichText::new("MAP OVERLAYS").size(11.0).strong().color(text_faint()));
                         ui.checkbox(&mut self.weather_ui.show_spc_overlay, "NOAA SPC Severe Outlooks");
                         ui.checkbox(&mut self.weather_ui.show_wind_particles, "Animated Wind Particles");
                         ui.checkbox(&mut self.weather_ui.show_map_labels, "City & State Labels");
@@ -1010,19 +1058,19 @@ impl App {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Opacity").size(11.0).color(text_dim()));
-                            ui.add(egui::Slider::new(&mut self.weather_ui.radar_opacity, 0.2..=1.0).show_value(false));
+                            ui.add(egui::Slider::new(&mut self.weather_ui.radar_opacity, 0.2..=1.0).show_value(false)).called("Layer opacity");
                             ui.label(RichText::new(format!("{:.0}%", self.weather_ui.radar_opacity * 100.0)).size(11.0).color(text_dim()));
                         });
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            if ui.small_button("Reset Default").clicked() {
+                            if ui.button("Reset Default").clicked() {
                                 self.weather_ui.active_layers = vec![RadarLayer::NoaaNexradLoop];
                                 self.weather_ui.show_spc_overlay = true;
                                 self.weather_ui.show_wind_particles = true;
                                 self.weather_ui.show_map_labels = true;
                                 self.weather_ui.radar_opacity = 0.85;
                             }
-                            if ui.small_button("Clear All Layers").clicked() {
+                            if ui.button("Clear All Layers").clicked() {
                                 self.weather_ui.active_layers.clear();
                                 self.weather_ui.show_spc_overlay = false;
                                 self.weather_ui.show_wind_particles = false;
@@ -1042,7 +1090,7 @@ impl App {
                 .stroke(Stroke::new(1.0_f32, hud_border))
                 .corner_radius(CornerRadius::same(8))
                 .min_size(vec2(34.0, 34.0));
-            if ui.add(rec_btn).on_hover_text("Recenter on your active location").clicked() {
+            if named(ui.add(rec_btn).on_hover_text("Recenter on your active location"), egui::WidgetType::Button, "Recenter on your active location").clicked() {
                 self.weather_ui.map_lat = home_ll.0;
                 self.weather_ui.map_lon = home_ll.1;
                 if self.weather_ui.map_zoom < 6 {
@@ -1062,16 +1110,16 @@ impl App {
                         let plus = egui::Button::new(RichText::new("+").size(16.0).strong().color(hud_fg))
                             .frame(false)
                             .min_size(vec2(32.0, 32.0));
-                        if ui.add(plus).on_hover_text("Zoom in (or scroll up / double-click)").clicked() {
+                        if named(ui.add(plus).on_hover_text("Zoom in (or scroll up / double-click)"), egui::WidgetType::Button, "Zoom in").clicked() {
                             self.weather_ui.map_zoom = (self.weather_ui.map_zoom + 1).min(12);
                         }
                         ui.separator();
-                        ui.label(RichText::new(format!("Z{}", self.weather_ui.map_zoom)).size(10.0).strong().color(accent()));
+                        ui.label(RichText::new(format!("Z{}", self.weather_ui.map_zoom)).size(11.0).strong().color(accent()));
                         ui.separator();
                         let minus = egui::Button::new(RichText::new("−").size(16.0).strong().color(hud_fg))
                             .frame(false)
                             .min_size(vec2(32.0, 32.0));
-                        if ui.add(minus).on_hover_text("Zoom out (or scroll down)").clicked() {
+                        if named(ui.add(minus).on_hover_text("Zoom out (or scroll down)"), egui::WidgetType::Button, "Zoom out").clicked() {
                             self.weather_ui.map_zoom = self.weather_ui.map_zoom.saturating_sub(1).max(3);
                         }
                     });
@@ -1081,11 +1129,11 @@ impl App {
 
     fn wtab_radar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, wdata: Option<&weather::Weather>, pro: &weather_pro::ProWeatherData) {
         // Advance 11-frame official NOAA NEXRAD 50-minute loop cleanly
-        if self.weather_ui.loop_playing && self.weather_ui.last_frame_tick.elapsed().as_millis() >= 650 {
+        if self.weather_ui.loop_playing && !reduce_motion() && self.weather_ui.last_frame_tick.elapsed().as_millis() >= 650 {
             self.weather_ui.last_frame_tick = Instant::now();
             self.weather_ui.frame_idx = (self.weather_ui.frame_idx + 1) % NEXRAD_LOOP_FRAMES.len();
         }
-        if self.weather_ui.show_wind_particles || self.weather_ui.loop_playing {
+        if (self.weather_ui.show_wind_particles || self.weather_ui.loop_playing) && !reduce_motion() {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
 
@@ -1096,7 +1144,7 @@ impl App {
                 ui.selectable_value(&mut self.weather_ui.layout_mode, MapLayoutMode::Split, "Split (Expert)");
                 ui.selectable_value(&mut self.weather_ui.layout_mode, MapLayoutMode::Quad, "Quad 2×2");
                 ui.separator();
-                if ui.small_button(if self.weather_ui.loop_playing { "⏸ Pause Loop" } else { "▶ Play Loop" }).clicked() {
+                if ui.button(if self.weather_ui.loop_playing { "⏸ Pause Loop" } else { "▶ Play Loop" }).clicked() {
                     self.weather_ui.loop_playing = !self.weather_ui.loop_playing;
                 }
                 let (_, frame_lbl) = NEXRAD_LOOP_FRAMES[self.weather_ui.frame_idx % NEXRAD_LOOP_FRAMES.len()];
@@ -1106,8 +1154,8 @@ impl App {
                     self.weather_ui.track_drawing = !self.weather_ui.track_drawing;
                 }
                 if self.weather_ui.track_drawing {
-                    ui.add(egui::DragValue::new(&mut self.weather_ui.storm_speed_kmh).range(10.0..=140.0).suffix(" km/h"));
-                    if ui.small_button("Clear Track").clicked() {
+                    ui.add(egui::DragValue::new(&mut self.weather_ui.storm_speed_kmh).range(10.0..=140.0).suffix(" km/h")).called("Storm speed");
+                    if ui.button("Clear Track").clicked() {
                         self.weather_ui.track_start = None;
                         self.weather_ui.track_end = None;
                     }
@@ -1115,9 +1163,9 @@ impl App {
                 ui.separator();
                 ui.checkbox(&mut self.weather_ui.custom_dbz_highlight, "Highlight dBZ");
                 if self.weather_ui.custom_dbz_highlight {
-                    ui.add(egui::DragValue::new(&mut self.weather_ui.dbz_min).range(10..=70).suffix(" dBZ"));
+                    ui.add(egui::DragValue::new(&mut self.weather_ui.dbz_min).range(10..=70).suffix(" dBZ")).called("Lowest dBZ");
                     ui.label("–");
-                    ui.add(egui::DragValue::new(&mut self.weather_ui.dbz_max).range(20..=80).suffix(" dBZ"));
+                    ui.add(egui::DragValue::new(&mut self.weather_ui.dbz_max).range(20..=80).suffix(" dBZ")).called("Highest dBZ");
                 }
             });
         });
@@ -1129,7 +1177,7 @@ impl App {
             .map(|w| (w.lat, w.lon))
             .unwrap_or((self.p.settings.weather_lat.max(1.0).min(80.0), if self.p.settings.weather_lon != 0.0 { self.p.settings.weather_lon } else { -98.5795 }));
         let avail = ui.available_size();
-        let map_h = (avail.y - 6.0).max(380.0);
+        let map_h = (avail.y - 6.0).max(300.0);
         let active_layers = self.weather_ui.active_layers.clone();
 
         match self.weather_ui.layout_mode {
@@ -1170,17 +1218,17 @@ impl App {
     // ------------------------------------------------------------ Tab 3: Alerts, SPC Outlooks, NHC & AFD
 
     fn wtab_alerts(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData) {
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("w_alerts_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("w_alerts_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Live NOAA SPC Outlooks (GeoJSON) + NHC Active Hurricanes
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.52 - 24.0).max(320.0));
+                    ui.set_width(w * 0.52 - 24.0);
                     section_title(ui, "NOAA Storm Prediction Center (SPC) Live Outlooks");
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Day 1:").strong().size(12.0));
                         if pro.spc_day1.is_empty() {
-                            ui.label(RichText::new("No severe convective risk areas active.").size(12.0).color(good()));
+                            nothing_active(ui, pro, "spc.noaa.gov", "No severe convective risk areas active.");
                         } else {
                             for a in &pro.spc_day1 {
                                 badge(ui, &a.label, Color32::from_rgb(a.color[0], a.color[1], a.color[2]));
@@ -1190,7 +1238,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Day 2:").strong().size(12.0));
                         if pro.spc_day2.is_empty() {
-                            ui.label(RichText::new("No Day 2 severe risk areas active.").size(12.0).color(good()));
+                            nothing_active(ui, pro, "spc.noaa.gov", "No Day 2 severe risk areas active.");
                         } else {
                             for a in &pro.spc_day2 {
                                 badge(ui, &a.label, Color32::from_rgb(a.color[0], a.color[1], a.color[2]));
@@ -1206,7 +1254,7 @@ impl App {
                             ("WPC Excessive Rainfall ↗", "https://www.wpc.ncep.noaa.gov/qpf/excessive_rainfall_outlook_ero.php"),
                             ("CPC Climate Outlooks ↗", "https://www.cpc.ncep.noaa.gov/"),
                         ] {
-                            if ui.small_button(lbl).clicked() {
+                            if ui.button(lbl).clicked() {
                                 fsutil::open_url(url);
                             }
                         }
@@ -1214,17 +1262,17 @@ impl App {
                 });
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.48 - 34.0).max(280.0));
+                    fill_width(ui);
                     section_title(ui, "NOAA National Hurricane Center (NHC)");
                     if pro.hurricanes.is_empty() {
-                        ui.label(RichText::new("No active NHC tropical cyclones at this time.").size(12.0).color(good()));
+                        nothing_active(ui, pro, "nhc.noaa.gov", "No active NHC tropical cyclones at this time.");
                     } else {
                         for h in &pro.hurricanes {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 badge(ui, &h.classification, bad());
                                 ui.label(RichText::new(&h.name).strong());
                                 ui.label(RichText::new(format!("{} · {} · {}", h.wind_kt, h.pressure_mb, h.movement)).size(11.5).color(text_dim()));
-                                if ui.link("NHC Advisory ↗").clicked() {
+                                if text_link(ui, "NHC Advisory ↗").clicked() {
                                     fsutil::open_url(&h.advisory_url);
                                 }
                             });
@@ -1232,13 +1280,13 @@ impl App {
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("NHC Tropical Outlook ↗").clicked() {
+                        if ui.button("NHC Tropical Outlook ↗").clicked() {
                             fsutil::open_url("https://www.nhc.noaa.gov/");
                         }
-                        if ui.small_button("NOAA Hurricane Hunter Recon ↗").clicked() {
+                        if ui.button("NOAA Hurricane Hunter Recon ↗").clicked() {
                             fsutil::open_url("https://www.nhc.noaa.gov/recon.php");
                         }
-                        if ui.small_button("NOAA Tsunami.gov ↗").clicked() {
+                        if ui.button("NOAA Tsunami.gov ↗").clicked() {
                             fsutil::open_url("https://www.tsunami.gov/");
                         }
                     });
@@ -1249,17 +1297,17 @@ impl App {
             if let Some(afd) = &pro.afd {
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width(w - 28.0);
+                    fill_width(ui);
                     ui.horizontal(|ui| {
-                        section_title(ui, &format!("Official Area Forecast Discussion · {} ({})", afd.office, afd.issued_at));
+                        section_title(ui, &format!("Area Forecast Discussion · {}", afd.office));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button(if self.weather_ui.show_full_afd { "Collapse" } else { "Expand Full AFD" }).clicked() {
+                            if ui.button(if self.weather_ui.show_full_afd { "Collapse" } else { "Expand Full AFD" }).clicked() {
                                 self.weather_ui.show_full_afd = !self.weather_ui.show_full_afd;
                             }
                         });
                     });
                     let max_h = if self.weather_ui.show_full_afd { 320.0 } else { 110.0 };
-                    egui::ScrollArea::vertical().id_salt("afd_text_scroll").max_height(max_h).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("afd_text_scroll").auto_shrink([false, true]).max_height(max_h).show_following(ui, |ui| {
                         ui.label(RichText::new(&afd.text).monospace().size(11.0).color(text_dim()));
                     });
                 });
@@ -1268,11 +1316,11 @@ impl App {
             ui.add_space(10.0);
             // Active Local & National NOAA/NWS Warnings
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
                     section_title(ui, &format!("Active NOAA / NWS Warnings ({} Local · {} National Severe)", pro.local_alerts.len(), pro.national_alerts.len()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.weather_ui.alert_filter).hint_text("Filter tornado, flood, state…").desired_width(210.0));
+                        ui.add(field(&mut self.weather_ui.alert_filter, "Filter tornado, flood, state…").desired_width(210.0));
                     });
                 });
                 let q = self.weather_ui.alert_filter.to_lowercase();
@@ -1301,7 +1349,7 @@ impl App {
                     }
                 }
                 if shown == 0 {
-                    ui.label(RichText::new("No active severe alerts match your filter.").color(good()));
+                    nothing_active(ui, pro, "api.weather.gov", if q.is_empty() { "No active severe alerts." } else { "No active severe alerts match your filter." });
                 }
             });
         });
@@ -1310,11 +1358,11 @@ impl App {
     // ------------------------------------------------------------ Tab 4: Atmospheric Soundings & 5-Agency Models
 
     fn wtab_models(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, lat: f64, lon: f64, use_f: bool) {
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("w_models_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("w_models_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Vertical Atmospheric Sounding (NOAA GFS 1000 -> 200 hPa)
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Atmospheric Sounding · NOAA GFS Vertical Profile (1000 → 200 hPa)");
                 if let Some(snd) = &pro.sounding {
                     ui.horizontal_wrapped(|ui| {
@@ -1354,16 +1402,16 @@ impl App {
                         p.add(Shape::line(d_pts, Stroke::new(2.2_f32, Color32::from_rgb(18, 194, 185))));
                     }
                 } else {
-                    ui.label(RichText::new("Loading NOAA GFS vertical atmospheric sounding…").color(text_dim()));
+                    waiting(ui, pro, "the sounding");
                 }
             });
 
             ui.add_space(10.0);
             // 5-Agency Multi-Model Forecast Comparison
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
-                    section_title(ui, "5-Agency Numerical Models (NOAA GFS · NOAA HRRR · ECMWF · DWD ICON · ECCC GEM)");
+                    section_title(ui, "Five Agency Models Compared");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.selectable_value(&mut self.weather_ui.model_metric, 2, "Wind");
                         ui.selectable_value(&mut self.weather_ui.model_metric, 1, "Precip");
@@ -1371,8 +1419,9 @@ impl App {
                     });
                 });
                 if pro.models.is_empty() {
-                    ui.label(RichText::new("Loading official national agency model curves…").color(text_dim()));
+                    waiting(ui, pro, "the model forecasts");
                 } else {
+                    ui.label(RichText::new("NOAA GFS, NOAA HRRR, ECMWF, DWD ICON and ECCC GEM").size(12.0).color(text_dim()));
                     let (mr, _) = ui.allocate_exact_size(vec2(w - 56.0, 140.0), Sense::hover());
                     dot_matrix_well(ui.painter(), mr);
                     let inner = mr.shrink(6.0);
@@ -1409,13 +1458,13 @@ impl App {
             ui.add_space(10.0);
             // Historical Archive Explorer (ERA5 / NOAA NCEI / NOAA NESDIS)
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Official Historical Weather & Radar Archive (ERA5 · NOAA NCEI · NESDIS)");
                 ui.horizontal_wrapped(|ui| {
                     ui.label("From:");
-                    ui.add(egui::TextEdit::singleline(&mut self.weather_ui.archive_start).desired_width(96.0));
+                    ui.add(field(&mut self.weather_ui.archive_start, "YYYY-MM-DD").named("From date").desired_width(96.0));
                     ui.label("To:");
-                    ui.add(egui::TextEdit::singleline(&mut self.weather_ui.archive_end).desired_width(96.0));
+                    ui.add(field(&mut self.weather_ui.archive_end, "YYYY-MM-DD").named("To date").desired_width(96.0));
                     if action_button(ui, "Load Archive", true).clicked() {
                         weather_pro::spawn_archive_fetch(
                             self.weather_ui.pro.clone(),
@@ -1425,16 +1474,16 @@ impl App {
                             self.weather_ui.archive_end.clone(),
                         );
                     }
-                    if ui.small_button("NOAA NCEI NEXRAD (1991+) ↗").clicked() {
+                    if ui.button("NOAA NCEI NEXRAD (1991+) ↗").clicked() {
                         fsutil::open_url("https://www.ncei.noaa.gov/products/radar/next-generation-weather-radar");
                     }
-                    if ui.small_button("NOAA NESDIS GOES Archive ↗").clicked() {
+                    if ui.button("NOAA NESDIS GOES Archive ↗").clicked() {
                         fsutil::open_url("https://www.star.nesdis.noaa.gov/goes/");
                     }
                 });
                 for d in pro.archive_days.iter().take(12) {
                     ui.horizontal(|ui| {
-                        left_label(ui, 92.0, RichText::new(&d.date).strong());
+                        left_label(ui, 92.0, RichText::new(chrono::NaiveDate::parse_from_str(&d.date, "%Y-%m-%d").map(|x| x.format("%a %b %-d").to_string()).unwrap_or_else(|_| d.date.clone())).strong());
                         left_label(ui, 120.0, format!("{} / {}", fmt_temp(d.max_c, use_f), fmt_temp(d.min_c, use_f)));
                         left_label(ui, 100.0, format!("Precip {:.1} mm", d.precip_mm));
                         left_label(ui, 100.0, format!("Snow {:.1} cm", d.snowfall_cm));
@@ -1448,12 +1497,12 @@ impl App {
     // ------------------------------------------------------------ Tab 5: Aviation (AWC), Space Weather (SWPC), Air Quality & Winter
 
     fn wtab_ground(&mut self, ui: &mut egui::Ui, pro: &weather_pro::ProWeatherData, use_f: bool) {
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("w_ground_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("w_ground_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             // Row 1: NOAA Aviation Weather Center (Global METAR + TAF) & NOAA Space Weather Prediction Center (SWPC)
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.52 - 24.0).max(320.0));
+                    ui.set_width(w * 0.52 - 24.0);
                     section_title(ui, "NOAA Aviation Weather Center · Global METAR & TAF");
                     if let Some(awc) = &pro.awc {
                         let fcol = match awc.flight_cat.as_str() {
@@ -1488,12 +1537,12 @@ impl App {
                         ui.label(RichText::new(parts.join(" · ")).size(11.5).color(text_dim()));
                         if !awc.raw_metar.is_empty() {
                             ui.add_space(4.0);
-                            ui.label(RichText::new(&awc.raw_metar).monospace().size(10.5).color(accent()));
+                            ui.label(RichText::new(&awc.raw_metar).monospace().size(11.0).color(accent()));
                         }
                         if !awc.raw_taf.is_empty() {
                             ui.add_space(4.0);
                             ui.label(RichText::new("Official Airport TAF:").size(11.0).strong());
-                            ui.label(RichText::new(&awc.raw_taf).monospace().size(10.5).color(text_dim()));
+                            ui.label(RichText::new(&awc.raw_taf).monospace().size(11.0).color(text_dim()));
                         }
                     } else if let Some(st) = &pro.station {
                         ui.label(RichText::new(format!("{} ({})", st.station_name, st.station_id)).strong());
@@ -1501,13 +1550,13 @@ impl App {
                             ui.label(RichText::new(&st.raw_metar).monospace().size(11.0).color(accent()));
                         }
                     } else {
-                        ui.label(RichText::new("Loading nearest ICAO airport METAR/TAF from aviationweather.gov…").color(text_dim()));
+                        waiting(ui, pro, "the nearest airport report");
                     }
                 });
 
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.48 - 34.0).max(280.0));
+                    fill_width(ui);
                     section_title(ui, "NOAA Space Weather Prediction Center (SWPC)");
                     if let Some(sp) = &pro.space {
                         ui.horizontal_wrapped(|ui| {
@@ -1527,7 +1576,7 @@ impl App {
                             neatcraft_spline(ui.painter(), kr.shrink(4.0), &sp.kp_history, 9.0, kcol, true, true);
                         }
                     } else {
-                        ui.label(RichText::new("Loading NOAA SWPC space weather & aurora scales…").color(text_dim()));
+                        waiting(ui, pro, "space weather");
                     }
                 });
             });
@@ -1536,7 +1585,7 @@ impl App {
             // Row 2: Air Quality (EPA / Copernicus CAMS) & Official Ground Portals
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.52 - 24.0).max(320.0));
+                    ui.set_width(w * 0.52 - 24.0);
                     section_title(ui, "Air Quality & Wildfire Smoke (US EPA · EU Copernicus CAMS)");
                     if let Some(aq) = &pro.aqi {
                         let (cat, rgb_c) = aq.category();
@@ -1552,13 +1601,13 @@ impl App {
                             neatcraft_spline(ui.painter(), ar.shrink(4.0), &aq.hourly_aqi, 200.0, Color32::from_rgb(rgb_c[0], rgb_c[1], rgb_c[2]), true, true);
                         }
                     } else {
-                        ui.label(RichText::new("Loading Air Quality & Smoke telemetry…").color(text_dim()));
+                        waiting(ui, pro, "air quality");
                     }
                 });
 
                 ui.add_space(10.0);
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.48 - 34.0).max(280.0));
+                    fill_width(ui);
                     section_title(ui, "Official Agency Maps & Ground Feeds");
                     ui.horizontal_wrapped(|ui| {
                         for (lbl, url) in [
@@ -1569,7 +1618,7 @@ impl App {
                             ("NOAA Space Weather Dashboard ↗", "https://www.swpc.noaa.gov/"),
                             ("NASA Worldview Satellite ↗", "https://worldview.earthdata.nasa.gov/"),
                         ] {
-                            if ui.small_button(lbl).clicked() {
+                            if ui.button(lbl).clicked() {
                                 fsutil::open_url(url);
                             }
                         }
@@ -1580,10 +1629,10 @@ impl App {
             ui.add_space(10.0);
             // Winter Precipitation Type & Snowfall
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Winter Precipitation Type, Snowfall & Freezing Level · NOAA GFS (Next 24h)");
                 if pro.winter.is_empty() {
-                    ui.label(RichText::new("Loading hourly precipitation type breakdown…").color(text_dim()));
+                    waiting(ui, pro, "the hourly snow and rain forecast");
                 } else {
                     for h in pro.winter.iter().take(12) {
                         let t_lbl = h.time.split('T').nth(1).unwrap_or(&h.time);
@@ -1610,10 +1659,9 @@ impl App {
     // ------------------------------------------------------------ Tab 6: Official Sources Directory & Health
 
     fn wtab_sources(&mut self, ui: &mut egui::Ui, wdata: Option<&weather::Weather>, pro: &weather_pro::ProWeatherData) {
-        let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("w_sources_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("w_sources_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Official Meteorological Agencies Powering Weather Studio");
                 ui.label(
                     RichText::new(
@@ -1633,18 +1681,19 @@ impl App {
 
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Live Official Agency Feed Status");
                 if pro.sources.is_empty() {
-                    ui.label(RichText::new("Click 'Refresh Official' to run a live agency connectivity check.").color(text_dim()));
+                    ui.label(RichText::new("Choose Refresh Official to check which agency feeds answer.").color(text_dim()));
                 } else {
                     for s in &pro.sources {
                         ui.horizontal(|ui| {
-                            badge(ui, if s.online { "ONLINE" } else { "STANDBY" }, if s.online { good() } else { warn() });
+                            let (word, col) = if s.on_demand { ("ON DEMAND", text_dim()) } else if s.online { ("ONLINE", good()) } else { ("NO ANSWER", warn()) };
+                            badge(ui, word, col);
                             left_label(ui, 280.0, RichText::new(&s.agency).strong());
                             ui.label(RichText::new(&s.host).monospace().size(11.0).color(accent()));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Open Portal ↗").clicked() {
+                                if ui.button("Open Portal ↗").clicked() {
                                     fsutil::open_url(&s.portal_url);
                                 }
                             });
@@ -1660,13 +1709,12 @@ impl App {
     // ------------------------------------------------------------ Tab 7: Saved Locations (Up to 2,000)
 
     fn wtab_locations(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Find & Add Location (Supports up to 2,000 Saved Locations)");
             let (results, searching) = self.weather.lock().map(|w| (w.search.clone(), w.searching)).unwrap_or_default();
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.weather_ui.loc_search).hint_text("Search any city worldwide…").desired_width(280.0));
+                let r = ui.add(field(&mut self.weather_ui.loc_search, "Search any city worldwide…").desired_width(280.0));
                 if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || action_button(ui, "Search", true).clicked() {
                     if self.weather_ui.loc_search.trim().len() >= 2 {
                         weather::start_search(&self.weather, self.weather_ui.loc_search.trim().to_string());
@@ -1682,7 +1730,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&pl.name).strong());
                         ui.label(RichText::new(format!("({:.2}, {:.2})", pl.lat, pl.lon)).size(11.5).color(text_faint()));
-                        if ui.small_button("Switch & Save").clicked() {
+                        if ui.button("Switch & Save").clicked() {
                             self.p.settings.weather_place = pl.name.clone();
                             self.p.settings.weather_lat = pl.lat;
                             self.p.settings.weather_lon = pl.lon;
@@ -1704,23 +1752,23 @@ impl App {
         });
         ui.add_space(10.0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, &format!("Saved Locations ({} / 2,000)", self.p.settings.saved_locations.len()));
             let locs = self.p.settings.saved_locations.clone();
             if locs.is_empty() {
                 ui.label(RichText::new("No saved locations yet. Search above or click '★ Save Place' on your current location.").color(text_faint()));
             }
             let mut del_idx: Option<usize> = None;
-            egui::ScrollArea::vertical().id_salt("saved_locs_scroll").max_height(320.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("saved_locs_scroll").max_height(320.0).show_following(ui, |ui| {
                 for (i, loc) in locs.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&loc.name).strong());
                         ui.label(RichText::new(format!("{:.2}, {:.2}", loc.lat, loc.lon)).size(11.5).color(text_faint()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
+                            if icon_button(ui, "✕", "Close").clicked() {
                                 del_idx = Some(i);
                             }
-                            if ui.small_button("Open").clicked() {
+                            if ui.button("Open").clicked() {
                                 self.p.settings.weather_place = loc.name.clone();
                                 self.p.settings.weather_lat = loc.lat;
                                 self.p.settings.weather_lon = loc.lon;

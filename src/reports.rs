@@ -122,7 +122,7 @@ pub fn render_html_report(kind: ReportKind, s: &Snapshot, bat_hist: &[BatterySam
                 }
             ));
         } else {
-            sections.push_str("<section><h2>Battery</h2><p>Desktop Mac (AC Power — no internal battery installed).</p></section>");
+            sections.push_str(&format!("<section><h2>Battery</h2><p>{}. No internal battery installed.</p></section>", crate::platform::os().no_battery()));
         }
     }
 
@@ -150,7 +150,7 @@ pub fn render_html_report(kind: ReportKind, s: &Snapshot, bat_hist: &[BatterySam
                 esc_html(&p.smart)
             ));
         }
-        let life_r = s.ssd_lifetime_read.map(human_bytes).unwrap_or_else(|| "Install smartmontools (brew install smartmontools) for NVMe lifetime SMART totals".into());
+        let life_r = s.ssd_lifetime_read.map(human_bytes).unwrap_or_else(|| crate::platform::os().smart_totals_note().into());
         let life_w = s.ssd_lifetime_write.map(human_bytes).unwrap_or_else(|| "—".into());
         sections.push_str(&format!(
             r#"<section><h2>Storage &amp; SSD Read/Write Totals</h2>

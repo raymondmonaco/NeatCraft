@@ -85,12 +85,14 @@ impl Cat {
     }
 
     pub fn label(self) -> &'static str {
+        use crate::platform::{os, Os};
         use Cat::*;
         match self {
             SystemJunk => "System Junk Cleaned",
             LanguageFiles => "Language Files Removed",
             XcodeJunk => "Developer Junk Removed",
             MailAttachments => "Mail Attachments Cleaned",
+            TrashBins if os() == Os::Windows => "Recycle Bin Emptied",
             TrashBins => "Trash Bin Cleaned",
             AiJunk => "AI Clutter Removed",
             AiModels => "AI Models Removed",
@@ -98,6 +100,8 @@ impl Cat {
             Privacy => "Privacy Items Removed",
             Browsers => "Browser Tabs Tidied",
             AppPermissions => "App Permissions Revoked",
+            LoginItems if os() == Os::Windows => "Startup Apps Turned Off",
+            LoginItems if os() == Os::Linux => "Startup Apps Removed",
             LoginItems => "Login Items Removed",
             BackgroundItems => "Background Items Removed",
             MaintenanceTask => "Maintenance Tasks Run",

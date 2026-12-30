@@ -70,7 +70,8 @@ pub fn related_files(name: &str, id: Option<&str>) -> Vec<PathBuf> {
             }
         }
     }
-    if name.len() >= 4 {
+    // The app picks its own name, so it mustn't be able to point outside these folders
+    if name.len() >= 4 && !name.contains(['/', '\\']) && !name.starts_with('.') {
         for sub in ["Application Support", "Caches", "Logs"] {
             push_if(&mut v, lib.join(sub).join(name));
         }
@@ -313,26 +314,29 @@ pub fn appcast_latest(xml: &str) -> Option<(String, String)> {
 }
 
 fn sparkle_update_script(app: &Path, id: &str, url: &str) -> String {
-    let old = app.display().to_string().replace('\'', "'\\''");
-    let name = app.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default().replace('\'', "");
-    let url = url.replace('\'', "%27");
+    let old = fsutil::sh_quote(&app.display().to_string());
+    let name = app.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let trashed = fsutil::sh_quote(&hp(".Trash").join(format!("{name} (old version {}).app", fsutil::now_secs())).display().to_string());
+    let url = fsutil::sh_quote(url);
     format!(
         r#"set -e
 T=$(mktemp -d)
-curl -fsSL -o "$T/pkg" '{url}'
-case '{url}' in
+trap 'rm -rf "$T"' EXIT
+curl -fsSL --proto '=https' --proto-redir '=https' -o "$T/pkg" {url}
+case {url} in
   *.dmg*) M="$T/mnt"; mkdir "$M"; hdiutil attach -nobrowse -quiet -mountpoint "$M" "$T/pkg"; SRC=$(find "$M" -maxdepth 1 -name '*.app' | head -1); cp -R "$SRC" "$T/"; hdiutil detach -quiet "$M" ;;
   *) mkdir "$T/x"; ditto -x -k "$T/pkg" "$T/x" || tar -xf "$T/pkg" -C "$T/x"; SRC=$(find "$T/x" -maxdepth 2 -name '*.app' | head -1); mv "$SRC" "$T/" ;;
 esac
 NEW=$(find "$T" -maxdepth 1 -name '*.app' | head -1)
 codesign --verify --deep --strict "$NEW"
-A=$(codesign -dv '{old}' 2>&1 | grep TeamIdentifier || true); B=$(codesign -dv "$NEW" 2>&1 | grep TeamIdentifier || true)
-[ "$A" = "$B" ]
+team() {{ codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=\([A-Z0-9]\{{10\}}\)$/\1/p'; }}
+A=$(team {old}); B=$(team "$NEW")
+if [ -z "$A" ] || [ "$A" != "$B" ]; then echo "The update isn't signed by the same developer, so it was not installed." >&2; exit 1; fi
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW/Contents/Info.plist")" != '{id}' ]; then echo "The update is for a different app, so it was not installed." >&2; exit 1; fi
 osascript -e 'if application id "{id}" is running then tell application id "{id}" to quit' || true
 sleep 1
-mv '{old}' ~/.Trash/'{name} (old version '$(date +%s)').app'
-mv "$NEW" '{old}'
-rm -rf "$T""#
+mv {old} {trashed}
+mv "$NEW" {old} || {{ rm -rf {old}; mv {trashed} {old}; exit 1; }}"#
     )
 }
 
@@ -362,11 +366,13 @@ pub fn scan_updates(job: &Shared) -> ScanOutput {
         let Ok(resp) = ag.get(&feed).call() else { continue };
         let Ok(xml) = resp.into_string() else { continue };
         if let (Some((ver, url)), Some(cur)) = (appcast_latest(&xml), a.version.as_deref()) {
-            if version_newer(&ver, cur) {
+            if version_newer(&ver, cur) && url.starts_with("https://") && !url.contains(char::is_whitespace) {
                 let action = if url.to_lowercase().contains(".pkg") {
-                    Action::Shell(format!("open '{}'", url.replace('\'', "%27")))
+                    Action::Shell(format!("open {}", fsutil::sh_quote(&url)))
                 } else {
-                    Action::Shell(sparkle_update_script(&a.path, a.id.as_deref().unwrap_or(""), &url))
+                    // without a name of its own there's nothing to compare the download with
+                    let Some(id) = a.id.as_deref() else { continue };
+                    Action::Shell(sparkle_update_script(&a.path, id, &url))
                 };
                 let mut it = Item::file(a.path.clone(), 0, action, true);
                 it.label = a.name.clone();
@@ -391,7 +397,7 @@ pub fn scan_updates(job: &Shared) -> ScanOutput {
                     if name.is_empty() {
                         continue;
                     }
-                    let mut it = Item::task(&name, &format!("{cur} → {new} · via Homebrew"), Action::Shell(format!("{brew} upgrade --cask '{}'", name.replace('\'', ""))), true, "");
+                    let mut it = Item::task(&name, &format!("{cur} → {new} · via Homebrew"), Action::Shell(format!("{brew} upgrade --cask -- {}", fsutil::sh_quote(&name))), true, "");
                     it.kind = "Applications".into();
                     g.items.push(it);
                 }

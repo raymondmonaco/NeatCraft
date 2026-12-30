@@ -94,8 +94,8 @@ impl Metric {
             Metric::MemoryPercent => "Memory used (%)",
             Metric::MemoryPressure => "Memory pressure (1 green, 2 yellow, 4 red)",
             Metric::SwapGb => "Swap used (GB)",
-            Metric::DiskFreePercent => "Startup disk free (%)",
-            Metric::DiskFreeGb => "Startup disk free (GB)",
+            Metric::DiskFreePercent => match crate::platform::os() { crate::platform::Os::Mac => "Startup disk free (%)", _ => "System drive free (%)" },
+            Metric::DiskFreeGb => match crate::platform::os() { crate::platform::Os::Mac => "Startup disk free (GB)", _ => "System drive free (GB)" },
             Metric::NetDownMbps => "Download speed (Mbit/s)",
             Metric::NetUpMbps => "Upload speed (Mbit/s)",
             Metric::InternetDown => "Internet connection dropped",
@@ -276,23 +276,41 @@ pub struct TaskItem {
 }
 
 pub fn default_shortcuts() -> Vec<ShortcutBinding> {
-    let b = |action: &str, label: &str, keys: &str| ShortcutBinding {
+    let b = |action: &str, label: &str| ShortcutBinding {
         action: action.into(),
         label: label.into(),
-        keys: keys.into(),
+        keys: crate::platform::os().shortcut(action).unwrap_or("").into(),
         enabled: true,
     };
     vec![
-        b("snap:left", "Snap Window Left Half", "⌃⌥←"),
-        b("snap:right", "Snap Window Right Half", "⌃⌥→"),
-        b("snap:max", "Maximize Window", "⌃⌥⏎"),
-        b("snap:center", "Center Window", "⌃⌥C"),
-        b("snap:next_display", "Send to Next Display", "⌃⌥⌘→"),
-        b("capture:area", "Capture Area", "⇧⌘2"),
-        b("capture:full", "Capture Full Screen", "⇧⌘1"),
-        b("capture:ocr", "Capture & OCR Text", "⇧⌘O"),
-        b("tasks:quick", "Quick Add Task", "⌥Space"),
+        b("snap:left", "Snap Window Left Half"),
+        b("snap:right", "Snap Window Right Half"),
+        b("snap:max", "Maximize Window"),
+        b("snap:center", "Center Window"),
+        b("snap:next_display", "Send to Next Display"),
+        b("capture:area", "Capture Area"),
+        b("capture:full", "Capture Full Screen"),
+        b("capture:ocr", "Capture & OCR Text"),
+        b("tasks:quick", "Quick Add Task"),
     ]
+}
+
+/// A circle on the Intel map. NeatCraft sends a notice when something new happens inside it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IntelZone {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub km: f64,
+    /// Keys of the layers to watch.
+    pub watch: Vec<String>,
+}
+
+impl Default for IntelZone {
+    fn default() -> Self {
+        Self { name: String::new(), lat: 0.0, lon: 0.0, km: 300.0, watch: ["quakes", "disasters", "alerts"].map(String::from).to_vec() }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -335,6 +353,10 @@ pub struct Settings {
     pub bar_combined: bool,
     pub bar_mode: BarMode,
     pub theme_accent: [u8; 3],
+    /// 1.0 is the normal size.
+    pub text_size: f32,
+    /// Leaves out movement that only decorates.
+    pub reduce_motion: bool,
     pub core_style_split: bool,
     pub perf_core_color: [u8; 3],
     pub eff_core_color: [u8; 3],
@@ -345,6 +367,13 @@ pub struct Settings {
     pub saved_locations: Vec<SavedLocation>,
     #[serde(alias = "weather_yall_mode")] // name used before the rename, still found in saved settings
     pub weather_storm_mode: bool,
+    /// Layers switched on in the Intel section, by key.
+    pub intel_layers: Vec<String>,
+    pub intel_zones: Vec<IntelZone>,
+    /// Web addresses or files with the person's own map data.
+    pub intel_custom: Vec<String>,
+    /// When the Intel section was last opened, to mark what is new.
+    pub intel_last_visit: i64,
     pub cross_sync_folder: String,
     pub cross_sync_auto: bool,
     pub clock_24h: bool,
@@ -359,6 +388,8 @@ pub struct Settings {
     pub gmail_address: String,
     pub large_file_root: String,
     pub malware_mode: u8,
+    /// Look for a new NeatCraft version at launch and once a day
+    pub auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -404,6 +435,8 @@ impl Default for Settings {
             bar_combined: false,
             bar_mode: BarMode::Graph,
             theme_accent: [55, 142, 240],
+            text_size: 1.0,
+            reduce_motion: false,
             core_style_split: true,
             perf_core_color: [255, 130, 90],
             eff_core_color: [90, 200, 255],
@@ -413,6 +446,10 @@ impl Default for Settings {
             weather_use_f: false,
             saved_locations: vec![],
             weather_storm_mode: false,
+            intel_layers: ["daynight", "cables", "quakes", "satellites", "disasters", "alerts", "military"].map(String::from).to_vec(),
+            intel_zones: vec![],
+            intel_custom: vec![],
+            intel_last_visit: 0,
             cross_sync_folder: String::new(),
             cross_sync_auto: true,
             clock_24h: false,
@@ -433,6 +470,16 @@ impl Default for Settings {
             gmail_address: String::new(),
             large_file_root: String::new(),
             malware_mode: 1,
+            auto_update_check: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Settings can come from another system, through a profile file or an older version.
+    pub fn fit_this_system(&mut self) {
+        for sc in &mut self.shortcuts {
+            sc.keys = crate::platform::os().localize_keys(&sc.action, &sc.keys);
         }
     }
 }
@@ -480,6 +527,14 @@ pub struct Persisted {
     pub net_rules: Vec<NetRule>,
     pub tasks: Vec<TaskItem>,
     pub last_update_check: Option<i64>,
+    /// Newest version the user was already told about
+    pub update_notified: Option<String>,
+    /// Version the user chose to skip
+    pub update_skipped: Option<String>,
+    /// Don't open the update window by itself before this time
+    pub update_remind_at: i64,
+    /// Version being installed when NeatCraft closed, so the next launch can say how it went
+    pub update_installing: Option<String>,
     pub last_sync_ts: Option<i64>,
 }
 
@@ -515,9 +570,8 @@ impl Persisted {
             .or_else(|_| std::fs::read_to_string(&legacy_neatly))
             .or_else(|_| std::fs::read_to_string(&legacy_spruce))
             .ok();
-        let mut p: Persisted = raw
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut p: Persisted = raw.map(|s| read_or_set_aside(&s, &primary)).unwrap_or_default();
+        p.settings.fit_this_system();
         for n in &mut p.notices {
             if n.title == "Welcome to Spruce" || n.title == "Welcome to Neatly" {
                 n.title = "Welcome to NeatCraft".into();
@@ -572,7 +626,7 @@ impl Persisted {
             p.push(
                 NoticeKind::Update,
                 "New: Screen Cleaning Mode",
-                "Lock the keyboard and trackpad for two minutes and wipe your screen without accidental clicks.",
+                "Lock the keyboard and pointer for two minutes and wipe your screen without accidental clicks.",
                 Some("screen"),
             );
         }
@@ -581,14 +635,8 @@ impl Persisted {
 
     pub fn save(&self) {
         let path = Self::path();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(tmp, path);
-            }
+            let _ = crate::fsutil::write_atomic(&path, s.as_bytes());
         }
     }
 
@@ -647,6 +695,7 @@ impl Persisted {
         }
         let parsed: ProfileImport = serde_json::from_str(json).map_err(|e| format!("Invalid profile file: {e}"))?;
         self.settings = parsed.settings;
+        self.settings.fit_this_system();
         if !parsed.net_rules.is_empty() {
             self.net_rules = parsed.net_rules;
         }
@@ -678,5 +727,30 @@ impl Persisted {
         if self.battery_history.len() > 365 {
             self.battery_history.remove(0);
         }
+    }
+}
+/// Reads saved data. If it can't be read, a copy is set aside first, because the next save would
+/// otherwise replace someone's tasks, places and settings with an empty file.
+fn read_or_set_aside(raw: &str, path: &std::path::Path) -> Persisted {
+    serde_json::from_str(raw).unwrap_or_else(|e| {
+        let copy = path.with_extension(format!("unreadable-{}.json", crate::fsutil::now_secs()));
+        eprintln!("neatcraft: couldn't read {}: {e}. Kept a copy as {}", path.display(), copy.display());
+        let _ = crate::fsutil::write_atomic(&copy, raw.as_bytes());
+        Persisted::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_data_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("neatcraft-state-{}", std::process::id()));
+        read_or_set_aside("{\"tasks\": oops", &dir.join("state.json"));
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{\"tasks\": oops");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

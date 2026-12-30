@@ -2,6 +2,7 @@
 //! privacy traces, app permissions and installers.
 
 use crate::fsutil::{self, display_path, hp};
+use crate::platform::{os, Os};
 use crate::scan::*;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ fn shq(p: &Path) -> String {
     p.display().to_string().replace('\'', "'\\''")
 }
 
-fn sized_item(p: PathBuf, action: Action, selected: bool, label: &str) -> Option<Item> {
+pub fn sized_item(p: PathBuf, action: Action, selected: bool, label: &str) -> Option<Item> {
     if !p.exists() {
         return None;
     }
@@ -66,7 +67,8 @@ pub fn scan_ai(job: &Shared) -> ScanOutput {
             break;
         }
         set(job, i as f32 / n, &format!("Checking {}", label));
-        let p = hp(rel);
+        let Some(rel) = os().app_data_path(rel) else { continue };
+        let p = hp(&rel);
         let action = if *sel { Action::Delete } else { Action::Trash };
         if let Some(mut it) = sized_item(p, action, *sel, label) {
             it.detail = format!("{} · {}", note, it.detail);
@@ -111,27 +113,29 @@ pub fn scan_ai(job: &Shared) -> ScanOutput {
 
 // ---------------------------------------------------------------- Login items
 
+/// Reads "name<tab>path" lines. A path that isn't a full one is unknown, not missing.
+fn parse_login_items(s: &str) -> Vec<(String, String)> {
+    s.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(n, _)| !n.is_empty())
+        .map(|(n, p)| (n.to_string(), if p.starts_with('/') { p.to_string() } else { String::new() }))
+        .collect()
+}
+
 pub fn scan_login_items(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
     set(job, 0.2, "Asking macOS for your login items…");
     let mut g = Group::new("Login Items", "Apps that open when you log in. Removing one stops it from opening automatically.");
-    let script = "tell application \"System Events\" to get the {name, path} of every login item";
+    // One line each, since names and paths can hold commas
+    let script = "set r to \"\"\ntell application \"System Events\"\nrepeat with i in login items\nset p to \"\"\ntry\nset p to path of i as text\nend try\nset r to r & (name of i) & tab & p & linefeed\nend repeat\nend tell\nreturn r";
     if let Ok(s) = fsutil::osascript(script) {
-        // output: "Name1, Name2, /path1, /path2"
-        let parts: Vec<String> = s.trim().split(", ").map(|x| x.to_string()).collect();
-        let half = parts.len() / 2;
-        for i in 0..half {
-            let name = parts[i].clone();
-            let path = parts.get(i + half).cloned().unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
+        for (name, path) in parse_login_items(&s) {
             let mut it = Item::task(
                 &name,
                 &display_path(Path::new(&path)),
                 Action::AppleScript(format!(
                     "tell application \"System Events\" to delete login item \"{}\"",
-                    name.replace('"', "\\\"")
+                    fsutil::applescript_escape(&name)
                 )),
                 false,
                 "",
@@ -153,7 +157,7 @@ pub fn scan_login_items(job: &Shared) -> ScanOutput {
         let label = launch_label(&p).unwrap_or_else(|| p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
         let prog = launch_program(&p).unwrap_or_default();
         let uid = fsutil::run("id", &["-u"]).unwrap_or_default().trim().to_string();
-        let cmd = format!("launchctl bootout gui/{uid} '{}' 2>/dev/null; mv '{}' ~/.Trash/", shq(&p), shq(&p));
+        let cmd = format!("launchctl bootout gui/{uid} '{}' 2>/dev/null; {}", shq(&p), fsutil::sh_to_trash(&p));
         let mut it = Item::task(&label, &display_path(Path::new(&prog)), Action::Shell(cmd), false, "");
         it.path = Some(p.clone());
         if prog.starts_with('/') && !Path::new(&prog).exists() {
@@ -191,7 +195,7 @@ pub fn scan_background(job: &Shared) -> ScanOutput {
             }
             let prog = launch_program(&p).unwrap_or_default();
             let domain = if dir.starts_with("/Library/LaunchDaemons") { "system".to_string() } else { format!("gui/{uid}") };
-            let base = format!("launchctl bootout {domain} '{}' 2>/dev/null; mv '{}' /tmp/ 2>/dev/null || rm -f '{}'", shq(&p), shq(&p), shq(&p));
+            let base = format!("launchctl bootout {domain} '{}' 2>/dev/null; {}", shq(&p), fsutil::sh_to_trash(&p));
             let action = if *admin { Action::Admin(base) } else { Action::Shell(base) };
             let mut it = Item::task(&label, &display_path(Path::new(&prog)), action, false, "");
             it.path = Some(p.clone());
@@ -204,6 +208,15 @@ pub fn scan_background(job: &Shared) -> ScanOutput {
         out.groups.push(g);
     }
     set(job, 0.85, "Looking for busy background apps…");
+    let g = busy_processes();
+    out.groups.push(g);
+    out.groups.retain(|g| !g.items.is_empty());
+    out.examined = out.count() as u64;
+    out
+}
+
+/// Helpers outside the system folders that use a lot of processor time or memory.
+pub fn busy_processes() -> Group {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -215,8 +228,11 @@ pub fn scan_background(job: &Shared) -> ScanOutput {
         .filter(|(pid, p)| {
             let exe = p.exe().map(|e| e.display().to_string()).unwrap_or_default();
             pid.as_u32() != me
+                && p.thread_kind().is_none()
                 && !exe.starts_with("/System")
                 && !exe.starts_with("/usr")
+                && !exe.is_empty()
+                && !exe.to_lowercase().starts_with("c:\\windows")
                 && !exe.contains(".app/Contents/MacOS/") // regular apps are handled in Quit apps
                 && (p.cpu_usage() > 5.0 || p.memory() > 400_000_000)
         })
@@ -228,10 +244,7 @@ pub fn scan_background(job: &Shared) -> ScanOutput {
         let it = Item::task(&name, &format!("{cpu:.0}% CPU · {} memory", fsutil::human_bytes(mem)), Action::Kill(pid), false, "");
         g.items.push(it);
     }
-    out.groups.push(g);
-    out.groups.retain(|g| !g.items.is_empty());
-    out.examined = out.count() as u64;
-    out
+    g
 }
 
 // ---------------------------------------------------------------- Maintenance
@@ -243,7 +256,16 @@ pub struct TaskDef {
     pub admin: bool,
 }
 
-pub const TASKS: &[TaskDef] = &[
+/// The tasks a system offers. On Linux only those whose program is installed are shown.
+pub fn tasks_on(os: Os) -> &'static [TaskDef] {
+    match os {
+        Os::Mac => TASKS,
+        Os::Windows => crate::scan_windows::TASKS,
+        Os::Linux => crate::scan_linux::TASKS,
+    }
+}
+
+const TASKS: &[TaskDef] = &[
     TaskDef { key: "freeram", label: "Free Up RAM", detail: "Makes room in memory for the apps you're using.", admin: false },
     TaskDef { key: "purgeable", label: "Free Up Purgeable Space", detail: "Thins local Time Machine copies so macOS releases reserved space.", admin: false },
     TaskDef { key: "dns", label: "Flush DNS Cache", detail: "Fixes websites that won't load after a network change.", admin: true },
@@ -256,6 +278,11 @@ pub const TASKS: &[TaskDef] = &[
 pub const TASK_DUE_DAYS: f64 = 7.0;
 
 fn task_action(key: &str) -> Action {
+    match os() {
+        Os::Windows => return crate::scan_windows::task_action(key),
+        Os::Linux => return crate::scan_linux::task_action(key),
+        Os::Mac => {}
+    }
     match key {
         "freeram" => Action::FreeRam,
         "purgeable" => Action::Shell("tmutil thinlocalsnapshots / 999999999999 4".into()),
@@ -275,10 +302,12 @@ pub fn scan_maintenance(job: &Shared) -> ScanOutput {
     let last = crate::state::Persisted::load().last_task_run;
     let now = fsutil::now_secs();
     let mut g = Group::new("Maintenance Tasks", "Tasks not run in the last week are selected.");
-    for t in TASKS {
+    let tasks: Vec<&TaskDef> = tasks_on(os()).iter().filter(|t| task_action(t.key) != Action::Nothing).collect();
+    for t in &tasks {
         let when = last.get(t.key).copied();
         let days = when.map(|w| (now - w) as f64 / 86400.0);
-        let due = days.map(|d| d >= TASK_DUE_DAYS).unwrap_or(true);
+        // repairs that take many minutes wait until someone asks for them
+        let due = !t.key.starts_with("slow-") && days.map(|d| d >= TASK_DUE_DAYS).unwrap_or(true);
         let ran = match days {
             None => "Never run".to_string(),
             Some(d) if d < 1.0 => "Last run today".to_string(),
@@ -286,17 +315,13 @@ pub fn scan_maintenance(job: &Shared) -> ScanOutput {
         };
         let mut it = Item::task(t.label, &format!("{} {}", t.detail, ran), task_action(t.key), due, t.key);
         if t.admin {
-            it.warn = Some("Needs your password".into());
+            it.warn = Some(if os() == Os::Windows { "Needs administrator" } else { "Needs your password" }.into());
         }
         it.age_days = days.unwrap_or(9999.0);
         g.items.push(it);
     }
     g.open = true;
-    ScanOutput { groups: vec![g], examined: TASKS.len() as u64, message: None }
-}
-
-pub fn task_item(key: &str) -> Option<Item> {
-    TASKS.iter().find(|t| t.key == key).map(|t| Item::task(t.label, t.detail, task_action(t.key), true, t.key))
+    ScanOutput { groups: vec![g], examined: tasks.len() as u64, message: None }
 }
 
 // ---------------------------------------------------------------- Time Machine snapshots
@@ -348,13 +373,7 @@ fn chromium_profiles(base: &Path) -> Vec<PathBuf> {
 
 pub fn scan_privacy(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
-    let browsers: [(&str, &str); 5] = [
-        ("Google Chrome", "Library/Application Support/Google/Chrome"),
-        ("Microsoft Edge", "Library/Application Support/Microsoft Edge"),
-        ("Brave", "Library/Application Support/BraveSoftware/Brave-Browser"),
-        ("Arc", "Library/Application Support/Arc/User Data"),
-        ("Vivaldi", "Library/Application Support/Vivaldi"),
-    ];
+    let browsers = os().chromium_browsers();
     for (i, (name, rel)) in browsers.iter().enumerate() {
         set(job, 0.05 + 0.1 * i as f32, &format!("Looking at {name}…"));
         let mut g = Group::new(name, "Quit the browser before cleaning. Saved passwords are never touched.");
@@ -363,6 +382,7 @@ pub fn scan_privacy(job: &Shared) -> ScanOutput {
             for (file, label, sel) in [
                 ("History", "Browsing history", true),
                 ("Cookies", "Cookies (signs you out of websites)", false),
+                ("Network/Cookies", "Cookies (signs you out of websites)", false),
                 ("Top Sites", "Top sites", true),
                 ("Visited Links", "Visited links", true),
                 ("Shortcuts", "Address bar shortcuts", true),
@@ -379,26 +399,38 @@ pub fn scan_privacy(job: &Shared) -> ScanOutput {
             out.groups.push(g);
         }
     }
-    set(job, 0.6, "Looking at Firefox and Safari…");
+    set(job, 0.6, if os() == Os::Mac { "Looking at Firefox and Safari…" } else { "Looking at Firefox…" });
     let mut g = Group::new("Firefox", "Quit Firefox before cleaning.");
-    if let Ok(rd) = fs::read_dir(hp("Library/Application Support/Firefox/Profiles")) {
-        for e in rd.flatten() {
-            let prof = e.path();
-            for (file, label, sel) in [
-                ("places.sqlite", "History & bookmarks database", false),
-                ("cookies.sqlite", "Cookies (signs you out of websites)", false),
-                ("formhistory.sqlite", "Form history", true),
-                ("sessionstore-backups", "Previous sessions", true),
-            ] {
-                if let Some(mut it) = sized_item(prof.join(file), Action::Delete, sel, "") {
-                    it.label = format!("{label} · {}", e.file_name().to_string_lossy());
-                    g.items.push(it);
+    for root in os().firefox_roots() {
+        if let Ok(rd) = fs::read_dir(hp(root)) {
+            for e in rd.flatten() {
+                let prof = e.path();
+                for (file, label, sel) in [
+                    ("places.sqlite", "History & bookmarks database", false),
+                    ("cookies.sqlite", "Cookies (signs you out of websites)", false),
+                    ("formhistory.sqlite", "Form history", true),
+                    ("sessionstore-backups", "Previous sessions", true),
+                ] {
+                    if let Some(mut it) = sized_item(prof.join(file), Action::Delete, sel, "") {
+                        it.label = format!("{label} · {}", e.file_name().to_string_lossy());
+                        g.items.push(it);
+                    }
                 }
             }
         }
     }
     if !g.items.is_empty() {
         out.groups.push(g);
+    }
+    let own = match os() {
+        Os::Mac => vec![],
+        Os::Windows => crate::scan_windows::privacy_groups(),
+        Os::Linux => crate::scan_linux::privacy_groups(),
+    };
+    if os() != Os::Mac {
+        out.groups.extend(own.into_iter().filter(|g| !g.items.is_empty()));
+        out.examined = out.count() as u64;
+        return out;
     }
     let mut g = Group::new("Safari", "Needs Full Disk Access. Quit Safari before cleaning.");
     for (rel, label, sel) in [
@@ -519,7 +551,7 @@ pub fn scan_permissions(job: &Shared) -> ScanOutput {
             let it = Item::task(
                 &name,
                 &format!("{} · {}", if *allowed { "Allowed" } else { "Denied" }, client),
-                Action::Shell(format!("tccutil reset {short} {client}")),
+                Action::Shell(format!("tccutil reset {short} {}", fsutil::sh_quote(client))),
                 false,
                 "",
             );
@@ -537,12 +569,16 @@ pub fn scan_permissions(job: &Shared) -> ScanOutput {
 
 pub fn scan_installers(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
-    let mut g = Group::new("Installation Files", "Disk images and installer packages you no longer need once an app is installed.");
-    for root in [hp("Downloads"), hp("Desktop"), hp("Documents")] {
+    let mut g = Group::new("Installation Files", match os() {
+            Os::Mac => "Disk images and installer packages you no longer need once an app is installed.",
+            Os::Windows => "Setup programs and installer packages you no longer need once an app is installed.",
+            Os::Linux => "Package files you no longer need once they're installed.",
+        });
+    for root in [hp("Downloads"), crate::platform::desktop_dir(), hp("Documents")] {
         set(job, 0.3, &format!("Searching {}…", display_path(&root)));
         fsutil::walk_files(&root, true, 300_000, &|| cancelled(job), &mut |p, md| {
             let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if matches!(ext.as_str(), "dmg" | "pkg" | "mpkg" | "iso" | "xip") {
+            if os().is_installer(&ext) || is_setup_program(&p.file_name().unwrap_or_default().to_string_lossy()) {
                 let size = if md.is_dir() { fsutil::dir_size(p, 20_000).0 } else { md.len() };
                 let mut it = Item::file(p.to_path_buf(), size, Action::Trash, true);
                 it.age_days = fsutil::last_used(md).map(fsutil::age_days).unwrap_or(0.0);
@@ -569,4 +605,18 @@ pub fn scan_installers(job: &Shared) -> ScanOutput {
     }
     out.examined = out.count() as u64;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_items_with_commas_keep_their_own_path() {
+        let v = parse_login_items("Notes, Inc\t/Applications/Notes, Inc.app\nMail\t/Applications/Mail.app\nOld\tmissing value\n\n");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], ("Notes, Inc".into(), "/Applications/Notes, Inc.app".into()));
+        assert_eq!(v[1].1, "/Applications/Mail.app");
+        assert_eq!(v[2].1, "");
+    }
 }

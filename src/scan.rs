@@ -1,6 +1,7 @@
 //! Background jobs: scanning for items and cleaning the selected ones.
 
 use crate::fsutil::{self, display_path, home, hp};
+use crate::platform::{os, Os};
 use crate::tools::ToolId;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -172,7 +173,12 @@ pub fn spawn_scan(tool: ToolId, params: ScanParams) -> Shared {
     let job: Shared = Arc::new(Mutex::new(Job { status: "Starting…".into(), ..Default::default() }));
     let j = job.clone();
     std::thread::spawn(move || {
-        let out = match tool {
+        let own = match os() {
+            Os::Mac => None,
+            Os::Windows => crate::scan_windows::scan(&j, tool, &params),
+            Os::Linux => crate::scan_linux::scan(&j, tool, &params),
+        };
+        let out = if let Some(o) = own { o } else { match tool {
             ToolId::Junk => scan_junk(&j, params.quick),
             ToolId::MailAttachments => scan_mail(&j),
             ToolId::Trash => scan_trash(&j),
@@ -196,7 +202,7 @@ pub fn spawn_scan(tool: ToolId, params: ScanParams) -> Shared {
             ToolId::Installers => scan_installers(&j),
             ToolId::Browser => crate::browser::scan(&j),
             _ => ScanOutput { message: Some("This tool has its own screen.".into()), ..Default::default() },
-        };
+        } };
         if let Ok(mut g) = j.lock() {
             g.frac = 1.0;
             g.done = true;
@@ -230,10 +236,9 @@ fn clean(job: &Shared, items: Vec<Item>) -> CleanOutput {
         set(job, 0.05, "Waiting for administrator approval…");
         let script = admin
             .iter()
-            .filter_map(|i| if let Action::Admin(s) = &i.action { Some(format!("({s})")) } else { None })
-            .collect::<Vec<_>>()
-            .join("; ");
-        match fsutil::run_admin(&script) {
+            .filter_map(|i| if let Action::Admin(s) = &i.action { Some(s.as_str()) } else { None })
+            .collect::<Vec<_>>();
+        match fsutil::run_admin(&fsutil::join_scripts(&script)) {
             Ok(_) => {
                 for i in &admin {
                     out.items += 1;
@@ -258,8 +263,9 @@ fn clean(job: &Shared, items: Vec<Item>) -> CleanOutput {
             Action::Delete => it.path.as_deref().map(fsutil::delete_path).unwrap_or(Ok(0)),
             Action::Trash => it.path.as_deref().map(fsutil::move_to_trash).unwrap_or(Ok(0)),
             Action::EmptyContents => it.path.as_deref().map(empty_contents).unwrap_or(Ok(0)),
-            Action::Shell(s) => fsutil::run_any("/bin/sh", &["-c", s]).map(|_| it.size),
+            Action::Shell(s) => fsutil::run_shell(s).map(|_| it.size),
             Action::AppleScript(s) => fsutil::osascript(s).map(|_| it.size),
+            Action::Kill(pid) if cfg!(target_os = "windows") => fsutil::run_any("taskkill", &["/F", "/PID", &pid.to_string()]).map(|_| 0),
             Action::Kill(pid) => fsutil::run_any("/bin/kill", &[&pid.to_string()]).map(|_| 0),
             Action::Evict => Ok(0),
             Action::TrashMany(paths) => trash_many(paths),
@@ -303,7 +309,7 @@ fn trash_many(paths: &[PathBuf]) -> Result<u64, String> {
             Err(e) => errors.push(format!("{}: {e}", display_path(p))),
         }
     }
-    if errors.is_empty() || total > 0 {
+    if errors.is_empty() {
         Ok(total)
     } else {
         Err(errors.join("; "))
@@ -312,7 +318,7 @@ fn trash_many(paths: &[PathBuf]) -> Result<u64, String> {
 
 fn empty_contents(dir: &Path) -> Result<u64, String> {
     let mut total = 0;
-    let rd = fs::read_dir(dir).map_err(|e| format!("{e} (Full Disk Access may be needed)"))?;
+    let rd = fs::read_dir(dir).map_err(|e| if cfg!(target_os = "macos") { format!("{e} (Full Disk Access may be needed)") } else { e.to_string() })?;
     for e in rd.flatten() {
         total += fsutil::delete_path(&e.path()).unwrap_or(0);
     }
@@ -334,7 +340,7 @@ fn thin_binary(exe: &Path, keep_arch: &str) -> Result<u64, String> {
 
 // ---------------------------------------------------------------- System Junk
 
-fn child_dirs_sized(job: &Shared, root: &Path, skip: &dyn Fn(&str) -> bool, action: Action, selected: bool) -> Vec<Item> {
+pub fn child_dirs_sized(job: &Shared, root: &Path, skip: &dyn Fn(&str) -> bool, action: Action, selected: bool) -> Vec<Item> {
     let mut v = vec![];
     if let Ok(rd) = fs::read_dir(root) {
         for e in rd.flatten() {
@@ -386,6 +392,58 @@ fn shq(p: &Path) -> String {
     p.display().to_string().replace('\'', "'\\''")
 }
 
+/// Leftovers in the system's temporary folder that belong to this person.
+pub fn temporary_files() -> Group {
+    let mut g = Group::new("Temporary Files", "Leftover temporary files older than 3 days.");
+    let tmp = std::env::temp_dir();
+    if let Ok(rd) = fs::read_dir(&tmp) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if let Ok(md) = fs::symlink_metadata(&p) {
+                let age = md.modified().ok().map(fsutil::age_days).unwrap_or(0.0);
+                if age < 3.0 || md.file_type().is_symlink() || !fsutil::is_mine(&md) {
+                    continue;
+                }
+                let size = if md.is_dir() { fsutil::dir_size(&p, 50_000).0 } else { md.len() };
+                if size > 0 {
+                    let mut it = Item::file(p, size, Action::Delete, true);
+                    it.age_days = age;
+                    g.items.push(it);
+                }
+            }
+        }
+    }
+    g
+}
+
+/// Partial downloads left by browsers.
+/// Whether a partial download changed in the last day. It may still be running or resumable.
+fn still_downloading(p: &Path) -> bool {
+    let fresh = |p: &Path| fs::symlink_metadata(p).and_then(|m| m.modified()).map(|t| fsutil::age_days(t) < 1.0).unwrap_or(true);
+    // Safari's are folders whose own date doesn't change as the file inside grows
+    fresh(p) || p.is_dir() && fs::read_dir(p).is_ok_and(|rd| rd.flatten().any(|e| fresh(&e.path())))
+}
+
+pub fn broken_downloads() -> Group {
+    let mut g = Group::new("Broken Downloads", "Partial downloads that stalled or failed.");
+    for dir in [hp("Downloads"), crate::platform::desktop_dir()] {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if n.ends_with(".crdownload") || n.ends_with(".download") || n.ends_with(".part") || n.ends_with(".partial") {
+                    let p = e.path();
+                    if still_downloading(&p) {
+                        continue;
+                    }
+                    let size = if p.is_dir() { fsutil::dir_size(&p, 10_000).0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
+                    g.items.push(Item::file(p, size, Action::Trash, true));
+                }
+            }
+        }
+    }
+    g
+}
+
 pub fn scan_junk(job: &Shared, quick: bool) -> ScanOutput {
     let mut out = ScanOutput::default();
     let apple_safe = |n: &str| n.starts_with("com.apple.") || n == "CloudKit" || n == "FamilyCircle" || n.starts_with('.');
@@ -419,42 +477,9 @@ pub fn scan_junk(job: &Shared, quick: bool) -> ScanOutput {
     out.groups.push(g);
 
     set(job, 0.38, "Looking for temporary files…");
-    let mut g = Group::new("Temporary Files", "Leftover temporary files older than 3 days.");
-    let tmp = std::env::temp_dir();
-    if let Ok(rd) = fs::read_dir(&tmp) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if let Ok(md) = fs::symlink_metadata(&p) {
-                let age = md.modified().ok().map(fsutil::age_days).unwrap_or(0.0);
-                if age < 3.0 || md.file_type().is_symlink() {
-                    continue;
-                }
-                let size = if md.is_dir() { fsutil::dir_size(&p, 50_000).0 } else { md.len() };
-                if size > 0 {
-                    let mut it = Item::file(p, size, Action::Delete, true);
-                    it.age_days = age;
-                    g.items.push(it);
-                }
-            }
-        }
-    }
-    out.groups.push(g);
-
+    out.groups.push(temporary_files());
     set(job, 0.45, "Looking for broken downloads…");
-    let mut g = Group::new("Broken Downloads", "Partial downloads that stalled or failed.");
-    for dir in [hp("Downloads"), hp("Desktop")] {
-        if let Ok(rd) = fs::read_dir(&dir) {
-            for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                if n.ends_with(".crdownload") || n.ends_with(".download") || n.ends_with(".part") || n.ends_with(".partial") {
-                    let p = e.path();
-                    let size = if p.is_dir() { fsutil::dir_size(&p, 10_000).0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
-                    g.items.push(Item::file(p, size, Action::Delete, true));
-                }
-            }
-        }
-    }
-    out.groups.push(g);
+    out.groups.push(broken_downloads());
 
     set(job, 0.5, "Looking for developer junk…");
     let mut g = Group::new("Xcode & Developer Junk", "Derived data, old device support files and simulator caches.");
@@ -494,7 +519,7 @@ pub fn scan_junk(job: &Shared, quick: bool) -> ScanOutput {
         let strs: Vec<String> = chunk.iter().map(|p| p.display().to_string()).collect();
         let mut args: Vec<&str> = vec!["-lint"];
         args.extend(strs.iter().map(|s| s.as_str()));
-        if let Ok(o) = std::process::Command::new("plutil").args(&args).output() {
+        if let Ok(o) = crate::fsutil::command("plutil").args(&args).output() {
             let text = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
             for line in text.lines() {
                 if line.trim_end().ends_with(": OK") {
@@ -688,7 +713,9 @@ fn scan_mail(job: &Shared) -> ScanOutput {
         fsutil::walk_files(&root, false, 400_000, &|| cancelled(job), &mut |p, md| {
             let s = p.to_string_lossy();
             if (s.contains("/Attachments/") || s.contains("Mail Downloads")) && md.is_file() {
-                let mut it = Item::file(p.to_path_buf(), md.len(), Action::Delete, true);
+                // Mail may hold the only copy, so these can be restored, and only the ones that
+                // were opened from a message (which are copies) start out selected
+                let mut it = Item::file(p.to_path_buf(), md.len(), Action::Trash, s.contains("Mail Downloads"));
                 it.age_days = md.modified().ok().map(fsutil::age_days).unwrap_or(0.0);
                 all.push(it);
             }
@@ -810,6 +837,26 @@ fn hash_file(p: &Path, limit: Option<usize>) -> Option<[u8; 32]> {
 
 type Dated = (PathBuf, std::time::SystemTime);
 
+/// Whether a folder between `root` and the file is a code project or a program's own folder.
+fn in_project(p: &Path, root: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
+    const MARKS: [&str; 14] = [
+        ".git", ".hg", ".svn", "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "setup.py", "requirements.txt", "pyvenv.cfg", "pom.xml",
+        "build.gradle", "CMakeLists.txt", "Makefile",
+    ];
+    let Some(dir) = p.parent().filter(|d| d.starts_with(root)) else { return false };
+    if let Some(k) = known.get(dir) {
+        return *k;
+    }
+    const NAMES: [&str; 8] = ["node_modules", "site-packages", "vendor", "third_party", "toolchains", "hostedtoolcache", "sdk", "cellar"];
+    let has = |m: &str| dir.join(m).exists();
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Installed tools keep programs in "bin" next to "lib" or "include". The home folder itself may too.
+    let tool = dir != root && (NAMES.contains(&&*name) || has("bin") && (has("lib") || has("include")));
+    let yes = tool || MARKS.iter().any(|m| has(m)) || dir != root && in_project(dir, root, known);
+    known.insert(dir.to_path_buf(), yes);
+    yes
+}
+
 pub fn scan_duplicates(job: &Shared, root: PathBuf, downloads_only: bool) -> ScanOutput {
     let mut out = ScanOutput::default();
     set(job, 0.02, &format!("Listing files in {}…", display_path(&root)));
@@ -828,6 +875,7 @@ pub fn scan_duplicates(job: &Shared, root: PathBuf, downloads_only: bool) -> Sca
     let candidates: Vec<_> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
     let total = candidates.len().max(1);
     let mut groups_by_kind: HashMap<String, Group> = HashMap::new();
+    let mut projects: HashMap<PathBuf, bool> = HashMap::new();
     for (i, (size, files)) in candidates.into_iter().enumerate() {
         if cancelled(job) {
             break;
@@ -857,6 +905,11 @@ pub fn scan_duplicates(job: &Shared, root: PathBuf, downloads_only: bool) -> Sca
                 for (idx, (p, t)) in same.iter().enumerate() {
                     let mut it = Item::file(p.clone(), size, Action::Trash, idx > 0);
                     it.age_days = fsutil::age_days(*t);
+                    if in_project(p, &root, &mut projects) {
+                        // Code needs each of its files where it is, copies included
+                        it.selected = false;
+                        it.warn = Some("Part of a project".into());
+                    }
                     it.detail = if idx == 0 {
                         format!("Original (kept) · {}", display_path(p.parent().unwrap_or(p)))
                     } else {
@@ -897,6 +950,11 @@ fn image_hash(p: &Path) -> Option<u64> {
     };
     // difference hash on a 9x8 grayscale copy
     let small = img.resize_exact(9, 8, image::imageops::FilterType::Triangle).to_luma8();
+    // Plain pictures, such as blank scans and dark photos, all hash alike
+    let (low, high) = small.pixels().fold((255, 0), |(l, h), p| (p[0].min(l), p[0].max(h)));
+    if high - low < 24 {
+        return None;
+    }
     let mut h = 0u64;
     for y in 0..8 {
         for x in 0..8 {
@@ -908,21 +966,23 @@ fn image_hash(p: &Path) -> Option<u64> {
     Some(h)
 }
 
-fn find_root(p: &mut [usize], x: usize) -> usize {
-    let mut r = x;
-    while p[r] != r {
-        r = p[r];
-    }
-    let mut c = x;
-    while p[c] != r {
-        let n = p[c];
-        p[c] = r;
-        c = n;
-    }
-    r
-}
-
 pub const SIMILAR_DISTANCE: u32 = 6;
+
+/// Groups (size, hash) pairs, largest first. Every photo in a group resembles the one that's kept.
+/// Linking photos to each other instead would chain unlike ones together, and select them.
+fn group_similar(photos: &[(u64, u64)]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..photos.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(photos[i].0));
+    let mut sets: Vec<Vec<usize>> = vec![];
+    for i in order {
+        match sets.iter_mut().find(|s| (photos[s[0]].1 ^ photos[i].1).count_ones() <= SIMILAR_DISTANCE) {
+            Some(s) => s.push(i),
+            None => sets.push(vec![i]),
+        }
+    }
+    sets.retain(|s| s.len() > 1);
+    sets
+}
 
 fn scan_similar(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
@@ -951,28 +1011,8 @@ fn scan_similar(job: &Shared) -> ScanOutput {
         }
     }
     out.examined = hashes.len() as u64;
-    let m = hashes.len();
-    let mut parent: Vec<usize> = (0..m).collect();
-    for i in 0..m {
-        for j in (i + 1)..m {
-            if (hashes[i].2 ^ hashes[j].2).count_ones() <= SIMILAR_DISTANCE {
-                let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
-                if a != b {
-                    parent[a] = b;
-                }
-            }
-        }
-    }
-    let mut sets: HashMap<usize, Vec<usize>> = HashMap::new();
-    for i in 0..m {
-        let r = find_root(&mut parent, i);
-        sets.entry(r).or_default().push(i);
-    }
-    let mut idx = 0;
-    for (_, mut members) in sets.into_iter().filter(|(_, v)| v.len() > 1) {
-        idx += 1;
-        members.sort_by(|a, b| hashes[*b].1.cmp(&hashes[*a].1));
-        let mut g = Group::new(&format!("Similar set {idx}"), "The largest (most detailed) photo is kept as the best shot.");
+    for (idx, members) in group_similar(&hashes.iter().map(|(_, size, h)| (*size, *h)).collect::<Vec<_>>()).into_iter().enumerate() {
+        let mut g = Group::new(&format!("Similar set {}", idx + 1), "The largest (most detailed) photo is kept as the best shot.");
         for (k, mi) in members.iter().enumerate() {
             let (p, size, _) = &hashes[*mi];
             let mut it = Item::file(p.clone(), *size, Action::Trash, k > 0);
@@ -1046,11 +1086,17 @@ fn scan_large(job: &Shared, root: PathBuf) -> ScanOutput {
 
 // ---------------------------------------------------------------- Downloads
 
+/// Windows setup programs share `.exe` with ordinary apps, so go by the name.
+pub fn is_setup_program(name: &str) -> bool {
+    let n = name.to_lowercase();
+    os() == Os::Windows && n.ends_with(".exe") && (n.contains("setup") || n.contains("install"))
+}
+
 fn scan_downloads(job: &Shared) -> ScanOutput {
     let mut out = ScanOutput::default();
     let dl = hp("Downloads");
     set(job, 0.1, "Reviewing your Downloads folder…");
-    let mut installers = Group::new("Disk Images & Installers", "Installers left behind after setting up apps.");
+    let mut installers = Group::new(if os() == Os::Mac { "Disk Images & Installers" } else { "Installers" }, "Installers left behind after setting up apps.");
     let mut archives = Group::new("Compressed Archives", "Selected when their extracted folder is already next to them.");
     let mut broken = Group::new("Broken & Incomplete Downloads", "Partial downloads that stalled or failed.");
     let mut other = Group::new("Other Old Downloads", "Everything else not opened for over a month.");
@@ -1073,7 +1119,7 @@ fn scan_downloads(job: &Shared) -> ScanOutput {
         it.age_days = days;
         it.detail = format!("Last opened {}", age_bucket(days).to_lowercase());
         match ext.as_str() {
-            "dmg" | "pkg" | "mpkg" | "iso" => {
+            x if os().is_installer(x) || is_setup_program(&name) => {
                 it.selected = true;
                 installers.items.push(it);
             }
@@ -1085,6 +1131,7 @@ fn scan_downloads(job: &Shared) -> ScanOutput {
                 }
                 archives.items.push(it);
             }
+            "crdownload" | "download" | "part" | "partial" if still_downloading(&p) => {}
             "crdownload" | "download" | "part" | "partial" => {
                 it.selected = true;
                 broken.items.push(it);
@@ -1111,4 +1158,46 @@ fn scan_downloads(job: &Shared) -> ScanOutput {
     }
     out.examined = entries.len() as u64;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn similar_photos_all_resemble_the_one_kept() {
+        // 0 to 1 and 1 to 2 are close, 0 to 2 is not
+        let v = group_similar(&[(300, 0b0), (200, 0b11_1111), (100, 0b1111_1111_1111)]);
+        assert_eq!(v, vec![vec![0, 1]]);
+    }
+
+    #[test]
+    fn duplicates_inside_a_project_are_left_unselected() {
+        let dir = std::env::temp_dir().join(format!("neatcraft-proj-{}", std::process::id()));
+        fs::create_dir_all(dir.join("app/src/deep")).unwrap();
+        fs::create_dir_all(dir.join("photos")).unwrap();
+        fs::write(dir.join("app/package.json"), "{}").unwrap();
+        let mut known = HashMap::new();
+        assert!(in_project(&dir.join("app/src/deep/logo.png"), &dir, &mut known));
+        assert!(!in_project(&dir.join("photos/logo.png"), &dir, &mut known));
+        for d in ["go1.22/bin", "go1.22/lib", "go1.22/src", "x/vendor/y", "bin", "lib"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        assert!(in_project(&dir.join("go1.22/src/a.go"), &dir, &mut known), "an installed toolchain");
+        assert!(in_project(&dir.join("x/vendor/y/a.c"), &dir, &mut known), "vendored code");
+        assert!(!in_project(&dir.join("a.txt"), &dir, &mut HashMap::new()), "bin and lib in the home folder mean nothing");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_download_in_progress_is_not_broken() {
+        let dir = std::env::temp_dir().join(format!("neatcraft-part-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.iso.crdownload");
+        let f = fs::File::create(&p).unwrap();
+        assert!(still_downloading(&p));
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86400)).unwrap();
+        assert!(!still_downloading(&p));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

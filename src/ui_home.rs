@@ -46,6 +46,7 @@ fn kpi_card(
     sub_right_v: &str,
 ) -> egui::Response {
     let (rect, resp) = hover_card(ui, vec2(w, h));
+    let resp = named(resp, egui::WidgetType::Button, format!("{label}: {big}. {sub_left_k}: {sub_left_v}. {sub_right_k}: {sub_right_v}"));
     let p = ui.painter();
     let pal = pal();
     // Clean ArtCraft 4px square studio icon well
@@ -54,7 +55,7 @@ fn kpi_card(
     p.rect_stroke(box_rect, CornerRadius::same(4), Stroke::new(1.0_f32, with_alpha(icon_col, 70)), StrokeKind::Inside);
     glyph(p, icon_kind, box_rect.center(), 18.0, icon_col);
     // Uppercase label + large stat
-    p.text(pos2(rect.left() + 54.0, rect.top() + 23.0), Align2::LEFT_CENTER, label, FontId::proportional(10.0), pal.text_faint);
+    p.text(pos2(rect.left() + 54.0, rect.top() + 23.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), pal.text_faint);
     p.text(pos2(rect.left() + 54.0, rect.top() + 44.0), Align2::LEFT_CENTER, big, FontId::proportional(20.0), pal.text);
     // Subtle hairline separator
     p.line_segment(
@@ -82,10 +83,11 @@ fn dual_chart(
 ) {
     dot_matrix_well(p, rect);
     let inner = rect.shrink2(vec2(5.0, 5.0));
-    let fallback_a = [18.0f32, 22.0, 20.0, 26.0, 24.0, 29.0, 25.0, 28.0];
-    let fallback_b = [44.0f32, 46.0, 45.0, 48.0, 47.0, 50.0, 49.0, 51.0];
-    let sa = if a.len() >= 2 { a } else { &fallback_a };
-    let sb = if b.len() >= 2 { b } else { &fallback_b };
+    if a.len() < 2 || b.len() < 2 {
+        p.text(rect.center(), Align2::CENTER_CENTER, "Collecting…", FontId::proportional(12.0), text_faint());
+        return;
+    }
+    let (sa, sb) = (a, b);
     let mut m = max_val;
     if m <= 0.0 {
         m = sa.iter().chain(sb.iter()).copied().fold(1.0f32, f32::max);
@@ -110,7 +112,7 @@ impl App {
             Module::Protection => {
                 let n: usize = tools.iter().filter_map(|t| out(*t)).map(|o| o.groups.iter().filter(|g| g.name == "Threats").map(|g| g.items.len()).sum::<usize>()).sum();
                 if n == 0 {
-                    ("No threats".into(), "found on your Mac".into(), false)
+                    ("No threats".into(), format!("found on your {}", crate::platform::os().computer()), false)
                 } else {
                     (format!("{n} threats"), "to remove".into(), true)
                 }
@@ -118,7 +120,7 @@ impl App {
             Module::Performance => {
                 let tasks = out(ToolId::Maintenance).map(|o| o.selected_count()).unwrap_or(0);
                 let login = out(ToolId::LoginItems).map(|o| o.count()).unwrap_or(0);
-                (format!("{tasks} tasks"), format!("to run · {login} login items to review"), tasks > 0)
+                (format!("{tasks} tasks"), format!("to run · {login} startup items to review"), tasks > 0)
             }
             Module::Applications => {
                 let n = out(ToolId::Updater).map(|o| o.count()).unwrap_or(0);
@@ -153,7 +155,7 @@ impl App {
                 let mem_txt = format!("{:.0}%", self.snap.mem_pct());
                 let pressure_txt = self.snap.pressure_name().to_string();
                 let threats = self.p.stats.malware.threats_found;
-                let prot_big = if threats == 0 { "Protected".into() } else { format!("{threats} found") };
+                let prot_big = if self.p.stats.malware.scans == 0 { "Not checked".into() } else if threats == 0 { "No threats".into() } else { format!("{threats} found") };
                 let scans_txt = format!("{}", self.p.stats.malware.scans);
                 let checked_txt = format!("{}", self.p.stats.malware.scanned_items);
                 let time_saved = fmt_hours(self.p.stats.total_time_secs(0));
@@ -164,7 +166,7 @@ impl App {
                 let mut open_page: Option<Page> = None;
                 let mut start_screen = false;
 
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show_following(ui, |ui| {
                     let avail = ui.available_width();
                     let gap = 14.0;
 
@@ -227,7 +229,7 @@ impl App {
                         lui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("Smart Care").size(12.0).color(pal.text_dim));
-                                ui.label(RichText::new("One-Click Mac Checkup").size(18.0).strong().color(pal.text));
+                                ui.label(RichText::new(format!("One-Click {} Checkup", crate::platform::os().computer_title())).size(18.0).strong().color(pal.text));
                             });
                             ui.add_space(18.0);
                             ui.vertical(|ui| {
@@ -267,6 +269,7 @@ impl App {
 
                         // Right: System Overview + Network Dual-Line Chart
                         let (rrect, rresp) = card(ui, vec2(right_w, row2_h), true);
+                        let rresp = named(rresp, egui::WidgetType::Button, "System Overview, open System Monitor");
                         let inner_r = rrect.shrink2(vec2(18.0, 14.0));
                         let mut rui = ui.new_child(
                             egui::UiBuilder::new()
@@ -284,7 +287,7 @@ impl App {
                         rui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(col_w - 6.0);
-                                ui.label(RichText::new("Startup Disk").size(11.5).color(pal.text_faint));
+                                ui.label(RichText::new(crate::platform::os().startup_disk()).size(11.5).color(pal.text_faint));
                                 ui.label(RichText::new(format!("{free_disk} free")).size(13.5).strong().color(pal.text));
                                 ui.label(RichText::new(format!("of {total_disk}")).size(11.0).color(pal.text_dim));
                             });
@@ -326,6 +329,7 @@ impl App {
                                             cta: &str|
                      -> egui::Response {
                         let (r, resp) = hover_card(ui, vec2(fw, fh));
+                        let resp = named(resp, egui::WidgetType::Button, format!("{title}. {desc}"));
                         let p = ui.painter();
                         p.rect_filled(
                             egui::Rect::from_min_size(r.left_top(), vec2(r.width(), 3.0)),
@@ -335,7 +339,7 @@ impl App {
                         let ibox = egui::Rect::from_min_size(pos2(r.left() + 16.0, r.top() + 18.0), vec2(26.0, 26.0));
                         p.rect_filled(ibox, CornerRadius::same(4), with_alpha(accent_col, if is_dark() { 32 } else { 22 }));
                         glyph(p, icon_kind, ibox.center(), 15.0, accent_col);
-                        p.text(pos2(r.left() + 50.0, r.top() + 31.0), Align2::LEFT_CENTER, tag, FontId::proportional(10.0), pal.text_faint);
+                        p.text(pos2(r.left() + 50.0, r.top() + 31.0), Align2::LEFT_CENTER, tag, FontId::proportional(11.0), pal.text_faint);
                         p.text(pos2(r.left() + 16.0, r.top() + 60.0), Align2::LEFT_CENTER, title, FontId::proportional(15.5), pal.text);
                         let g = p.layout(desc.into(), FontId::proportional(12.0), pal.text_dim, fw - 32.0);
                         p.galley(pos2(r.left() + 16.0, r.top() + 76.0), g, pal.text_dim);
@@ -351,7 +355,7 @@ impl App {
                             "spacelens",
                             "STORAGE & CLEANUP",
                             "Space Lens & System Junk",
-                            "Build an interactive drive map and safely wipe outdated caches, logs, and trash bins.",
+                            "Build an interactive drive map and safely wipe outdated caches, logs, and deleted files.",
                             "Open Space Lens ›",
                         )
                         .clicked()
@@ -364,7 +368,7 @@ impl App {
                             "protection",
                             "PROTECTION & PRIVACY",
                             "Malware & Privacy Shield",
-                            "Run Quick, Normal, or Deep threat scans, clear browser traces, and audit app permissions.",
+                            if crate::platform::os().has_tool(ToolId::Permissions) { "Run Quick, Normal, or Deep threat scans, clear browser traces, and audit app permissions." } else { "Run Quick, Normal, or Deep threat scans, clear browser traces, and review network connections." },
                             "Open Protection ›",
                         )
                         .clicked()
@@ -377,7 +381,7 @@ impl App {
                             "screen",
                             "HARDWARE CARE",
                             "Screen Cleaning Mode",
-                            "Lock your keyboard and trackpad for 2 minutes with a dark smudge-finder overlay.",
+                            "Lock your keyboard and pointer for 2 minutes with a dark smudge-finder overlay.",
                             "Start 2-Minute Lock ›",
                         )
                         .clicked()
@@ -411,7 +415,7 @@ impl App {
                 hero_orb(ui.painter(), r.center(), 70.0, t, "smart", time * 2.0);
                 ring_gauge(ui.painter(), r.center(), 92.0, 4.0, frac, pal.accent);
                 ui.add_space(8.0);
-                centered_title(ui, if phase == Phase::Scanning { "Checking your Mac…" } else { "Running your tasks…" }, &format!("{:.0}%", frac * 100.0));
+                centered_title(ui, &if phase == Phase::Scanning { format!("Checking your {}…", crate::platform::os().computer()) } else { "Running your tasks…".to_string() }, &format!("{:.0}%", frac * 100.0));
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
                     vpanel(ui, |ui| {
@@ -461,6 +465,7 @@ impl App {
                         for m in row {
                             let (big, small, act) = self.smart_summary(*m);
                             let (rect, resp) = hover_card(ui, vec2(w, 168.0));
+                            let resp = named(resp, egui::WidgetType::Button, format!("{}: {big} {small}. Review", m.name()));
                             let p = ui.painter();
                             let col = lerp_color(m.tint().a, m.tint().b, 0.5);
                             let c = pos2(rect.left() + 34.0, rect.top() + 36.0);
@@ -477,7 +482,7 @@ impl App {
                                     self.page = Page::Tool(f);
                                 }
                             }
-                            ui.add_space(gap - 8.0);
+                            ui.add_space(gap - ui.spacing().item_spacing.x);
                         }
                     });
                     ui.add_space(gap);
@@ -531,7 +536,7 @@ impl App {
         let gap = 14.0;
         let w = (ui.available_width() - gap) / 2.0;
         let h = 200.0;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_following(ui, |ui| {
             ui.horizontal(|ui| {
                 // Local storage
                 let (rect, _) = card(ui, vec2(w, h), false);
@@ -563,7 +568,7 @@ impl App {
                     p.text(pos2(rect.left() + 36.0, y), Align2::LEFT_CENTER, *name, FontId::proportional(12.5), pal.text_dim);
                     p.text(pos2(rect.right() - 18.0, y), Align2::RIGHT_CENTER, human_bytes(st.storage(0, *b)), FontId::proportional(12.5), pal.text);
                 }
-                ui.add_space(gap - 8.0);
+                ui.add_space(gap - ui.spacing().item_spacing.x);
                 // Time saved
                 let (rect, _) = card(ui, vec2(w, h), false);
                 let p = ui.painter();
@@ -573,7 +578,7 @@ impl App {
                 let hint = p.layout(st.time_hint(now).to_string(), FontId::proportional(13.0), pal.text_dim, rect.width() - 150.0);
                 p.galley(rect.left_top() + vec2(18.0, 118.0), hint, pal.text_dim);
                 let c = pos2(rect.right() - 62.0, rect.center().y + 10.0);
-                let frac = (st.total_time_secs(ms) / 3600.0 / 7.0).clamp(0.0, 1.0) as f32;
+                let frac = (st.total_time_secs(ms) / 3600.0 / 7.0).clamp(0.0, 1.0) as f32 + 0.0;
                 ring_gauge(p, c, 40.0, 8.0, frac, pal.coral);
                 p.text(c, Align2::CENTER_CENTER, format!("{:.0}%", frac * 100.0), FontId::proportional(14.0), pal.text);
                 p.text(c + vec2(0.0, 56.0), Align2::CENTER_CENTER, "of 7 h goal", FontId::proportional(11.0), pal.text_faint);
@@ -585,13 +590,14 @@ impl App {
                 let p = ui.painter();
                 p.text(rect.left_top() + vec2(18.0, 22.0), Align2::LEFT_CENTER, "SCANNED FOR MALWARE", FontId::proportional(11.0), pal.text_faint);
                 p.text(rect.left_top() + vec2(18.0, 56.0), Align2::LEFT_CENTER, format!("{} items", m.scanned_items), FontId::proportional(30.0), pal.text);
-                p.text(rect.left_top() + vec2(18.0, 88.0), Align2::LEFT_CENTER, format!("{} threats found in {} scans", m.threats_found, m.scans), FontId::proportional(13.0), if m.threats_found > 0 { pal.warn } else { pal.good });
+                p.text(rect.left_top() + vec2(18.0, 88.0), Align2::LEFT_CENTER, format!("{} threats found in {} scans", m.threats_found, m.scans), FontId::proportional(13.0), if m.threats_found > 0 { pal.warn } else if m.scans == 0 { pal.text_dim } else { pal.good });
                 let last = m.last_scan.map(|t| format!("Last scan {}", ago(t))).unwrap_or_else(|| "No scans yet".into());
                 p.text(rect.left_top() + vec2(18.0, 122.0), Align2::LEFT_CENTER, last, FontId::proportional(13.0), pal.text_dim);
                 let c = pos2(rect.right() - 62.0, rect.center().y + 6.0);
                 hero_orb(p, c, 30.0, Module::Protection.tint(), "protection", 0.0);
-                ui.add_space(gap - 8.0);
+                ui.add_space(gap - ui.spacing().item_spacing.x);
                 let (rect, vresp) = card(ui, vec2(w, h), true);
+                let vresp = named(vresp, egui::WidgetType::Button, "Open Password Vault");
                 let p = ui.painter();
                 p.text(rect.left_top() + vec2(18.0, 22.0), Align2::LEFT_CENTER, "PASSWORD VAULT", FontId::proportional(11.0), pal.text_faint);
                 let vault_state = if self.vault_ui.unlocked.is_some() {
@@ -615,7 +621,7 @@ impl App {
             ui.add_space(gap);
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
-                    ui.set_width(w - 34.0);
+                    ui.set_width(w - 30.0);
                     ui.set_min_height(175.0);
                     section_title(ui, "Time saved by task");
                     let cats = self.p.stats.time_by_category();
@@ -631,9 +637,9 @@ impl App {
                         });
                     }
                 });
-                ui.add_space(gap - 8.0);
+                ui.add_space(gap - ui.spacing().item_spacing.x);
                 vpanel(ui, |ui| {
-                    ui.set_width(w - 34.0);
+                    fill_width(ui);
                     ui.set_min_height(175.0);
                     section_title(ui, "Recent activity");
                     let recent = self.p.stats.recent(7);
@@ -679,8 +685,8 @@ impl App {
         subtle(ui, "Every tool in one place. Star the ones you use most.");
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.tool_search).hint_text("Search tools").desired_width(320.0));
-            if !self.tool_search.is_empty() && ui.small_button("Clear").clicked() {
+            ui.add(field(&mut self.tool_search, "Search tools").desired_width(320.0));
+            if !self.tool_search.is_empty() && ui.button("Clear").clicked() {
                 self.tool_search.clear();
             }
         });
@@ -688,8 +694,8 @@ impl App {
         let q = self.tool_search.to_lowercase();
         let matches = |t: &ToolId| q.is_empty() || t.name().to_lowercase().contains(&q) || t.blurb().to_lowercase().contains(&q);
         let favs: Vec<ToolId> = self.p.favorites.iter().filter_map(|k| ToolId::from_key(k)).filter(|t| matches(t)).collect();
-        let others: Vec<ToolId> = ToolId::ALL.iter().copied().filter(|t| !favs.contains(t) && matches(t)).collect();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let others: Vec<ToolId> = ToolId::available().filter(|t| !favs.contains(t) && matches(t)).collect();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_following(ui, |ui| {
             if !favs.is_empty() {
                 section_title(ui, "Favorites");
                 ui.add_space(6.0);
@@ -712,8 +718,10 @@ impl App {
         let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
         for row in tools.chunks(cols) {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
                 for t in row {
                     let (rect, resp) = hover_card(ui, vec2(w, 104.0));
+                    let resp = named(resp, egui::WidgetType::Button, format!("{}. {}", t.name(), t.blurb()));
                     let p = ui.painter();
                     let col = lerp_color(t.tint().a, t.tint().b, 0.5);
                     let c = pos2(rect.left() + 32.0, rect.top() + 34.0);
@@ -726,6 +734,7 @@ impl App {
                     let sc = pos2(rect.right() - 22.0, rect.top() + 22.0);
                     let star_rect = egui::Rect::from_center_size(sc, vec2(26.0, 26.0));
                     let star_resp = ui.interact(star_rect, ui.id().with(("star", t.key())), egui::Sense::click());
+                    let star_resp = named_on(star_resp, egui::WidgetType::Checkbox, format!("{} is a favorite", t.name()), fav).on_hover_cursor(egui::CursorIcon::PointingHand);
                     star(ui.painter(), sc, 8.0, if fav { pal.warn } else if star_resp.hovered() { pal.text } else { pal.text_faint }, fav);
                     if star_resp.on_hover_text(if fav { "Remove from Favorites" } else { "Save to Favorites" }).clicked() {
                         if fav {
@@ -737,7 +746,6 @@ impl App {
                     } else if resp.clicked() {
                         self.page = Page::Tool(*t);
                     }
-                    ui.add_space(gap - 8.0);
                 }
             });
             ui.add_space(gap - 4.0);
@@ -767,16 +775,7 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             for (i, name) in ["All", "Updates", "Reminders", "Alerts"].iter().enumerate() {
-                let sel = self.notice_tab == i;
-                let g = ui.painter().layout_no_wrap((*name).to_string(), FontId::proportional(13.0), if sel { Color32::WHITE } else { pal.text_dim });
-                let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 28.0), Sense::click());
-                let fill = if sel { pal.accent } else if resp.hovered() { pal.subtle_hover } else { pal.card };
-                ui.painter().rect_filled(r, CornerRadius::same(7), fill);
-                if !sel {
-                    ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, pal.card_border), StrokeKind::Inside);
-                }
-                ui.painter().galley(r.center() - g.size() / 2.0, g, if sel { Color32::WHITE } else { pal.text_dim });
-                if resp.clicked() {
+                if tab_pill(ui, name, self.notice_tab == i).clicked() {
                     self.notice_tab = i;
                 }
             }
@@ -796,7 +795,7 @@ impl App {
                 }
             })
             .collect();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_following(ui, |ui| {
             if list.is_empty() {
                 ui.add_space(60.0);
                 ui.vertical_centered(|ui| {
@@ -808,6 +807,7 @@ impl App {
             for i in list {
                 let n = self.p.notices[i].clone();
                 let (rect, resp) = hover_card(ui, vec2(ui.available_width(), 74.0));
+                let resp = named(resp, egui::WidgetType::Button, format!("{}{}. {}", if n.read { "" } else { "Unread. " }, n.title, n.body));
                 let p = ui.painter();
                 let (col, kind) = match n.kind {
                     NoticeKind::Update => (pal.accent, "smart"),

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Builds NeatCraft.app, NeatCraft-<ver>-macOS-<arch>.dmg, and NeatCraft-<ver>-macOS-<arch>.pkg
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="0.1.0"
+VERSION="$(grep -m1 '^version' "$APP_DIR/Cargo.toml" | cut -d'"' -f2)"
 ARCH="$(uname -m)"
 DIST="$APP_DIR/dist/macos"
 BUNDLE="$DIST/NeatCraft.app"

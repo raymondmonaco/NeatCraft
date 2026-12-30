@@ -191,7 +191,10 @@ impl Snapshot {
         }
     }
     pub fn startup_disk(&self) -> Option<&DiskInfo> {
-        self.disks.iter().find(|d| d.mount == "/System/Volumes/Data").or_else(|| self.disks.iter().find(|d| d.mount == "/"))
+        self.disks.iter().find(|d| d.mount == "/System/Volumes/Data").or_else(|| self.disks.iter().find(|d| d.mount == "/")).or_else(|| {
+            let drive = std::env::var("SystemDrive").ok()?;
+            self.disks.iter().find(|d| d.mount.starts_with(&drive))
+        })
     }
     pub fn pressure_name(&self) -> &'static str {
         match self.pressure_level {
@@ -341,6 +344,89 @@ fn signed(v: &str) -> f64 {
     (if n > i64::MAX as i128 { n - (1i128 << 64) } else { n }) as f64
 }
 
+/// Reads the first battery under /sys/class/power_supply.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn read_power_supply(root: &std::path::Path) -> Battery {
+    let mut b = Battery::default();
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let p = e.path();
+        let text = |k: &str| std::fs::read_to_string(p.join(k)).map(|s| s.trim().to_string()).unwrap_or_default();
+        let num = |k: &str| text(k).parse::<f64>().unwrap_or(0.0);
+        match text("type").as_str() {
+            "Mains" | "USB" => b.external |= num("online") > 0.0,
+            // mice and headsets report scope "Device"
+            "Battery" if !b.present && text("scope") != "Device" => {
+                let status = text("status");
+                b.present = true;
+                b.percent = num("capacity").clamp(0.0, 100.0);
+                b.charging = status == "Charging";
+                b.full = status == "Full";
+                b.cycles = num("cycle_count") as u64;
+                b.voltage = num("voltage_now") / 1e6;
+                // some batteries count charge (µAh), others energy (µWh)
+                let volts = if num("voltage_min_design") > 0.0 { num("voltage_min_design") / 1e6 } else { b.voltage.max(1.0) };
+                let mah = |charge: &str, energy: &str| if num(charge) > 0.0 { num(charge) / 1e3 } else { num(energy) / 1e3 / volts };
+                b.design_mah = mah("charge_full_design", "energy_full_design");
+                b.max_mah = mah("charge_full", "energy_full");
+                b.current_mah = mah("charge_now", "energy_now");
+                b.health_pct = if b.design_mah > 0.0 { (b.max_mah / b.design_mah * 100.0).min(100.0) } else { 0.0 };
+                b.temp_c = num("temp") / 10.0;
+                b.watts = if num("power_now") > 0.0 { num("power_now") / 1e6 } else { num("current_now").abs() / 1e6 * b.voltage };
+                b.amps = if b.voltage > 0.0 { b.watts / b.voltage } else { 0.0 };
+                if b.amps > 0.0 {
+                    let left = if b.charging { b.max_mah - b.current_mah } else { b.current_mah };
+                    b.minutes_left = (status == "Charging" || status == "Discharging").then_some((left / (b.amps * 1000.0) * 60.0).max(0.0) as u64);
+                }
+            }
+            _ => {}
+        }
+    }
+    b
+}
+
+/// Charge and time left from Windows. Capacity and cycles need the manufacturer's driver, so
+/// they stay empty.
+#[cfg(target_os = "windows")]
+fn read_power_status() -> Battery {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemPowerStatus {
+        ac_line: u8,
+        flag: u8,
+        percent: u8,
+        system_flag: u8,
+        life_secs: u32,
+        full_life_secs: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemPowerStatus(s: *mut SystemPowerStatus) -> i32;
+    }
+    let mut s = SystemPowerStatus::default();
+    let mut b = Battery::default();
+    // flag 128 means no battery, 255 unknown
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0 || s.flag & 128 != 0 || s.percent > 100 {
+        return b;
+    }
+    b.present = true;
+    b.percent = s.percent as f64;
+    b.external = s.ac_line == 1;
+    b.charging = s.flag & 8 != 0;
+    b.minutes_left = (!b.external && s.life_secs != u32::MAX).then_some(s.life_secs as u64 / 60);
+    b
+}
+
+#[cfg(target_os = "windows")]
+fn read_battery() -> Battery {
+    read_power_status()
+}
+
+#[cfg(target_os = "linux")]
+fn read_battery() -> Battery {
+    read_power_supply(std::path::Path::new("/sys/class/power_supply"))
+}
+
+#[cfg(target_os = "macos")]
 fn read_battery() -> Battery {
     let mut b = Battery::default();
     let Some(text) = fsutil::run("ioreg", &["-rn", "AppleSmartBattery"]) else { return b };
@@ -503,7 +589,7 @@ fn public_ip_info(n: &mut NetInfo) {
 }
 
 fn top_net() -> Vec<(String, f64, f64)> {
-    let mut child = match std::process::Command::new("nettop")
+    let mut child = match crate::fsutil::command("nettop")
         .args(["-P", "-L", "2", "-s", "1", "-d", "-x", "-J", "bytes_in,bytes_out"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -789,20 +875,27 @@ fn evaluate(st: &mut RuleState, s: &Snapshot, inp: &RuleInput) -> Vec<Fired> {
 pub fn notify(title: &str, body: &str) {
     #[cfg(target_os = "macos")]
     {
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let esc = fsutil::applescript_escape;
         let script = format!("display notification \"{}\" with title \"NeatCraft\" subtitle \"{}\"", esc(body), esc(title));
-        let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
+        let _ = crate::fsutil::command("osascript").arg("-e").arg(script).spawn();
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("notify-send").args(["NeatCraft", &format!("{title}: {body}")]).spawn();
+        let _ = crate::fsutil::command("notify-send").args(["NeatCraft", &format!("{title}: {body}")]).spawn();
     }
     #[cfg(target_os = "windows")]
     {
-        let msg = format!("{title}: {body}").replace('\'', "''");
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &format!("Write-Host '{msg}'")])
-            .spawn();
+        // shows as a normal Windows notification; the script stays alive until it's been read
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $n=New-Object System.Windows.Forms.NotifyIcon; \
+             $n.Icon=[System.Drawing.SystemIcons]::Information; $n.Text='NeatCraft'; $n.Visible=$true; \
+             $n.ShowBalloonTip(8000,{},{},'None'); Start-Sleep -Seconds 9; $n.Dispose()",
+            fsutil::ps_quote(title),
+            fsutil::ps_quote(if body.is_empty() { " " } else { body })
+        );
+        std::thread::spawn(move || {
+            let _ = fsutil::powershell(&script);
+        });
     }
 }
 
@@ -924,6 +1017,7 @@ fn fast_loop(snap: Arc<Mutex<Snapshot>>, rules_in: Arc<Mutex<RuleInput>>, fired:
             let rows: Vec<ProcRow> = sys
                 .processes()
                 .iter()
+                .filter(|(_, p)| p.thread_kind().is_none())
                 .map(|(pid, p)| {
                     let du = p.disk_usage();
                     ProcRow { pid: pid.as_u32(), name: p.name().to_string_lossy().to_string(), cpu: p.cpu_usage(), mem: p.memory(), disk_read: du.read_bytes, disk_write: du.written_bytes }
@@ -1164,4 +1258,31 @@ pub fn spawn_free_ram() -> Shared {
         }
     });
     job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_linux_batteries() {
+        let dir = std::env::temp_dir().join(format!("neatcraft-power-{}", std::process::id()));
+        let put = |dev: &str, files: &[(&str, &str)]| {
+            std::fs::create_dir_all(dir.join(dev)).unwrap();
+            for (k, v) in files {
+                std::fs::write(dir.join(dev).join(k), format!("{v}\n")).unwrap();
+            }
+        };
+        put("AC", &[("type", "Mains"), ("online", "0")]);
+        put("hidpp_battery_0", &[("type", "Battery"), ("scope", "Device"), ("capacity", "7")]);
+        put("BAT0", &[
+            ("type", "Battery"), ("status", "Discharging"), ("capacity", "50"), ("cycle_count", "120"), ("voltage_now", "12000000"),
+            ("voltage_min_design", "12000000"), ("energy_full_design", "60000000"), ("energy_full", "48000000"), ("energy_now", "24000000"), ("power_now", "12000000"),
+        ]);
+        let b = read_power_supply(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(b.present && !b.external && !b.charging);
+        assert_eq!((b.percent, b.cycles, b.minutes_left), (50.0, 120, Some(120)));
+        assert_eq!((b.design_mah, b.max_mah, b.health_pct), (5000.0, 4000.0, 80.0));
+    }
 }

@@ -81,6 +81,10 @@ pub enum MonTab {
 }
 
 impl MonTab {
+    /// The tabs this system has something to show for.
+    pub fn available() -> impl Iterator<Item = MonTab> {
+        MonTab::ALL.into_iter().filter(|t| *t != MonTab::MenuBar || crate::platform::os().has_bar())
+    }
     pub const ALL: [MonTab; 13] = [
         MonTab::Overview,
         MonTab::Cpu,
@@ -110,7 +114,7 @@ impl MonTab {
             MonTab::Astronomy => "Stargazing",
             MonTab::Time => "Date & Time",
             MonTab::Rules => "Rules",
-            MonTab::MenuBar => "Menu Bar",
+            MonTab::MenuBar => crate::platform::os().bar_title(),
         }
     }
 }
@@ -176,6 +180,7 @@ pub struct App {
     pub app_icon: Option<egui::TextureHandle>,
     pub tray_preview_tex: Option<egui::TextureHandle>,
     pub applied_dark: bool,
+    pub applied_zoom: f32,
     pub page: Page,
     pub views: HashMap<ToolId, ToolView>,
     pub smart_tools: Vec<ToolId>,
@@ -213,10 +218,12 @@ pub struct App {
     pub tasks_ui: crate::tasks::TasksUiState,
     pub vault_ui: crate::ui_vault::VaultUiState,
     pub weather_ui: crate::ui_weather::WeatherUiState,
+    pub intel_ui: crate::ui_intel::IntelUiState,
     pub seen_weather_alerts: std::collections::HashSet<String>,
     pub bat_limit_notified: bool,
     pub bat_low_notified: bool,
-    pub update_status: String,
+    pub updater: crate::updater::Updater,
+    pub update_seen: crate::updater::Phase,
     pub quit: bool,
 }
 
@@ -225,7 +232,8 @@ impl App {
         #[cfg(target_os = "macos")]
         set_macos_dock_icon();
         let app_icon = load_app_icon_texture(&cc.egui_ctx);
-        let mut p = Persisted::load();
+        // Tests start from the defaults, not from what is saved on the computer they run on
+        let mut p = if cfg!(test) { Persisted::default() } else { Persisted::load() };
         if shot.is_none() && p.settings.cross_sync_auto && !p.settings.cross_sync_folder.trim().is_empty() {
             let sync_dir = p.settings.cross_sync_folder.trim().to_string();
             let _ = crate::sync::sync_now(&mut p, std::path::Path::new(&sync_dir));
@@ -253,6 +261,7 @@ impl App {
             app_icon,
             tray_preview_tex: None,
             applied_dark: dark,
+            applied_zoom: 1.0,
             page: Page::SmartCare,
             views: HashMap::new(),
             smart_tools: vec![],
@@ -299,10 +308,12 @@ impl App {
             tasks_ui: Default::default(),
             vault_ui: Default::default(),
             weather_ui: Default::default(),
+            intel_ui: Default::default(),
             seen_weather_alerts: std::collections::HashSet::new(),
             bat_limit_notified: false,
             bat_low_notified: false,
-            update_status: String::new(),
+            updater: crate::updater::Updater::new(),
+            update_seen: crate::updater::Phase::Idle,
             quit: false,
             p,
         };
@@ -324,6 +335,9 @@ impl App {
             }
         }
         app.reminders();
+        if app.shot.is_none() {
+            app.finish_last_update();
+        }
         app
     }
 
@@ -338,6 +352,12 @@ impl App {
                     self.weather_ui.layers_drawer_open = true;
                     crate::ui_weather::WeatherTab::Radar
                 }
+                "flights" => crate::ui_weather::WeatherTab::Flights,
+                // `weather:flights:DAL123` opens a flight wherever it is.
+                r if r.starts_with("flights:") => {
+                    self.weather_ui.flights.find(&r["flights:".len()..]);
+                    crate::ui_weather::WeatherTab::Flights
+                }
                 "alerts" | "spc" | "nhc" => crate::ui_weather::WeatherTab::Alerts,
                 "models" | "soundings" => crate::ui_weather::WeatherTab::Models,
                 "ground" | "aviation" | "space" => crate::ui_weather::WeatherTab::Ground,
@@ -347,11 +367,20 @@ impl App {
             };
             return;
         }
+        if let Some(rest) = k.strip_prefix("intel:") {
+            self.page = Page::Tool(ToolId::Intel);
+            self.set_intel_layers(rest);
+            return;
+        }
         if let Some(rest) = k.strip_prefix("monitor:") {
             self.page = Page::Tool(ToolId::Monitor);
-            if let Some(t) = MonTab::ALL.iter().find(|t| t.name().to_lowercase().replace(' ', "").starts_with(&rest.replace(' ', ""))) {
-                self.mon_tab = *t;
+            if let Some(t) = MonTab::available().find(|t| t.name().to_lowercase().replace(' ', "").starts_with(&rest.replace(' ', "")) || (*t == MonTab::MenuBar && rest == "menubar")) {
+                self.mon_tab = t;
             }
+            return;
+        }
+        if k == "update" {
+            self.show_update();
             return;
         }
         self.page = match k.as_str() {
@@ -620,7 +649,7 @@ impl App {
         if s.smart_care_reminder {
             let due = self.p.last_smart_care.map(|t| now - t > s.smart_care_reminder_days as i64 * 86400).unwrap_or(self.p.stats.first_use.is_some());
             if due && now - last_rem > s.smart_care_reminder_days as i64 * 86400 {
-                self.p.push(NoticeKind::Reminder, "Time for Smart Care", "It's been a while since your last checkup. One click clears junk, checks for threats and tunes your Mac.", Some("smartcare"));
+                self.p.push(NoticeKind::Reminder, "Time for Smart Care", &format!("It's been a while since your last checkup. One click clears junk, checks for threats and tunes your {}.", crate::platform::os().computer()), Some("smartcare"));
                 self.p.last_task_run.insert("smartcare_reminder".into(), now);
                 self.dirty = true;
             }
@@ -763,7 +792,7 @@ impl App {
             // Interactive Top Menu telemetry chips with live inline mini-graphs (click to open full dropdown!)
             let free = self.snap.startup_disk().map(|d| fsutil::human_bytes(d.free)).unwrap_or_else(|| "—".into());
             let temp_val = self.snap.sensors.cpu_temp.or(self.snap.hottest().map(|h| h.1));
-            let temp_txt = temp_val.map(|t| crate::tray::temp_text(t, self.p.settings.weather_use_f)).unwrap_or_else(|| "TMP".into());
+            let temp_txt = temp_val.map(|t| crate::tray::temp_text(t, self.p.settings.weather_use_f)).unwrap_or_else(|| "—".into());
             let disk_used = self.snap.startup_disk().map(|d| 1.0 - (d.free as f32 / d.total.max(1) as f32)).unwrap_or(0.0);
 
             let chips: [(crate::ui_menu::TopMenuTab, String, f32); 5] = [
@@ -777,10 +806,18 @@ impl App {
                 let open = self.top_menu == Some(tab)
                     || (tab == crate::ui_menu::TopMenuTab::Overview && self.top_menu == Some(crate::ui_menu::TopMenuTab::Cpu));
                 let fg = if open { Color32::WHITE } else { p.text };
+                let spoken = match tab {
+                    crate::ui_menu::TopMenuTab::Overview => format!("Processor, {:.0}%", self.snap.cpu),
+                    crate::ui_menu::TopMenuTab::Memory => format!("Memory, {:.0}%", self.snap.mem_pct()),
+                    crate::ui_menu::TopMenuTab::Disks => format!("Storage, {free} free"),
+                    crate::ui_menu::TopMenuTab::Network => format!("Network, {} down, {} up", fsutil::human_rate(self.snap.net_down), fsutil::human_rate(self.snap.net_up)),
+                    _ => format!("Temperature, {}", if temp_val.is_some() { label.as_str() } else { "not reported" }),
+                };
                 let g = ui.painter().layout_no_wrap(label, FontId::proportional(11.0), fg);
                 let sz = vec2(g.size().x + gw + 18.0, 26.0);
                 let (r, resp) = ui.allocate_exact_size(sz, Sense::click());
-                let fill = if open { p.accent } else if resp.hovered() { p.subtle_hover } else { p.well };
+                let resp = named_on(resp, egui::WidgetType::SelectableLabel, spoken, open);
+                let fill = if open { p.accent_fill } else if resp.hovered() { p.subtle_hover } else { p.well };
                 ui.painter().rect_filled(r, CornerRadius::same(4), fill);
                 if !open {
                     ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, p.card_border), StrokeKind::Inside);
@@ -860,7 +897,7 @@ impl App {
                         }
                     }
                     crate::ui_menu::TopMenuTab::Sensors => {
-                        let frac = temp_val.map(|t| ((t - 20.0) / 85.0).clamp(0.0, 1.0) as f32).unwrap_or(0.3);
+                        let frac = temp_val.map(|t| ((t - 20.0) / 85.0).clamp(0.0, 1.0) as f32).unwrap_or(0.0);
                         let h = (frac * inner.height()).max(2.0);
                         let col = if open { Color32::WHITE } else if frac > 0.75 { p.bad } else if frac > 0.5 { p.warn } else { p.good };
                         ui.painter().rect_filled(Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - h), egui::pos2(inner.right(), inner.bottom())), CornerRadius::ZERO, col);
@@ -871,7 +908,7 @@ impl App {
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                if resp.on_hover_text("Click to open live telemetry menu").clicked() {
+                if resp.on_hover_text("See live details").clicked() {
                     self.top_menu = if open { None } else { Some(tab) };
                 }
             }
@@ -879,7 +916,8 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
                 // Settings icon button
-                let (sr, sresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                let (sr, sresp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+                let sresp = named_on(sresp, egui::WidgetType::SelectableLabel, "Settings", self.page == Page::Settings).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if sresp.hovered() || self.page == Page::Settings {
                     ui.painter().rect_filled(sr, CornerRadius::same(4), p.subtle_hover);
                 }
@@ -891,14 +929,16 @@ impl App {
                 // Notifications icon button
                 let unread = self.p.unread();
                 let (nr, nresp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+                let spoken = if unread > 0 { format!("Notifications, {unread} unread") } else { "Notifications".into() };
+                let nresp = named_on(nresp, egui::WidgetType::SelectableLabel, spoken, self.page == Page::Notifications).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if nresp.hovered() || self.page == Page::Notifications {
                     ui.painter().rect_filled(nr, CornerRadius::same(4), p.subtle_hover);
                 }
                 glyph(ui.painter(), "bell", nr.center(), 14.0, if self.page == Page::Notifications { p.accent } else { p.text_dim });
                 if unread > 0 {
                     let bc = egui::pos2(nr.right() - 6.0, nr.top() + 7.0);
-                    ui.painter().circle_filled(bc, 6.5, p.accent);
-                    ui.painter().text(bc, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(9.0), Color32::WHITE);
+                    ui.painter().circle_filled(bc, 7.0, p.accent_fill);
+                    ui.painter().text(bc, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(10.0), Color32::WHITE);
                 }
                 if nresp.on_hover_text("Notifications").clicked() {
                     self.page = Page::Notifications;
@@ -909,7 +949,9 @@ impl App {
                 let dark = self.p.settings.theme_mode == ThemeMode::Dark;
                 let mode_label = if dark { "Dark" } else { "Light" };
                 let mg = ui.painter().layout_no_wrap(mode_label.to_string(), FontId::proportional(11.5), p.text);
-                let (tr, tresp) = ui.allocate_exact_size(vec2(mg.size().x + 30.0, 24.0), Sense::click());
+                let (tr, tresp) = ui.allocate_exact_size(vec2(mg.size().x + 32.0, 26.0), Sense::click());
+                let switch_to = if dark { "Switch to light mode" } else { "Switch to dark mode" };
+                let tresp = named(tresp, egui::WidgetType::Button, switch_to);
                 ui.painter().rect_filled(tr, CornerRadius::same(4), if tresp.hovered() { p.subtle_hover } else { p.well });
                 ui.painter().rect_stroke(tr, CornerRadius::same(4), Stroke::new(1.0_f32, p.card_border), StrokeKind::Inside);
                 glyph(ui.painter(), if dark { "moon" } else { "sun" }, egui::pos2(tr.left() + 12.0, tr.center().y), 12.5, if dark { p.accent } else { p.warn });
@@ -917,7 +959,7 @@ impl App {
                 if tresp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                if tresp.on_hover_text(if dark { "Switch to ArtCraft Light" } else { "Switch to ArtCraft Dark" }).clicked() {
+                if tresp.on_hover_text(switch_to).clicked() {
                     self.p.settings.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
                     self.applied_dark = !dark;
                     theme::apply_theme(ctx, !dark);
@@ -925,32 +967,25 @@ impl App {
                 }
 
                 ui.add_space(6.0);
-                // Compact ArtCraft studio search input
-                egui::Frame::new()
-                    .fill(p.well)
-                    .corner_radius(CornerRadius::same(4))
-                    .stroke(Stroke::new(1.0_f32, p.card_border))
-                    .inner_margin(egui::Margin::symmetric(7, 2))
-                    .show(ui, |ui| {
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            let (ir, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
-                            glyph(ui.painter(), "search", ir.center(), 12.0, p.text_faint);
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut self.tool_search)
-                                    .frame(false)
-                                    .hint_text("Search tools…")
-                                    .desired_width(148.0),
-                            );
-                            if r.changed() && !self.tool_search.is_empty() {
-                                self.page = Page::Tools;
-                            }
-                        });
-                    });
+                // Search. Takes what room is left, up to a comfortable width.
+                let w = (ui.available_width() - 8.0).min(230.0);
+                if w > 90.0 {
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 28.0), Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::same(4), p.well);
+                    ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, p.control_border), StrokeKind::Inside);
+                    glyph(ui.painter(), "search", egui::pos2(r.left() + 14.0, r.center().y), 13.0, p.text_dim);
+                    let inner = Rect::from_min_max(r.min + vec2(24.0, 2.0), r.max - vec2(6.0, 2.0));
+                    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    let resp = c.add(field(&mut self.tool_search, "Search tools…").bare().desired_width(inner.width() - 4.0));
+                    if resp.changed() && !self.tool_search.is_empty() {
+                        self.page = Page::Tools;
+                    }
+                }
             });
         });
     }
 
-    fn statusbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn statusbar(&mut self, ui: &mut egui::Ui) {
         let p = pal();
         let full = ui.max_rect();
         ui.painter().line_segment(
@@ -968,17 +1003,13 @@ impl App {
             if busy {
                 ui.label(egui::RichText::new("· Working…").size(11.0).color(p.accent));
             }
+            self.update_statusbar(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
                 let dark = self.p.settings.theme_mode == ThemeMode::Dark;
-                let theme_lbl = if dark { "ArtCraft Dark" } else { "ArtCraft Light" };
-                if ui.add(egui::Label::new(egui::RichText::new(theme_lbl).size(11.0).color(p.text_dim)).sense(Sense::click())).on_hover_text("Toggle Light / Dark theme").clicked() {
-                    self.p.settings.theme_mode = if dark { ThemeMode::Light } else { ThemeMode::Dark };
-                    self.applied_dark = !dark;
-                    theme::apply_theme(ctx, !dark);
-                    self.dirty = true;
-                }
-                ui.label(egui::RichText::new("|").size(11.0).color(p.sidebar_border));
+                ui.label(egui::RichText::new(if dark { "ArtCraft Dark" } else { "ArtCraft Light" }).size(11.0).color(p.text_dim));
+                let (bar, _) = ui.allocate_exact_size(vec2(1.0, 12.0), Sense::hover());
+                ui.painter().rect_filled(bar, CornerRadius::ZERO, p.sidebar_border);
                 let free = self.snap.startup_disk().map(|d| fsutil::human_bytes(d.free)).unwrap_or_else(|| "—".into());
                 ui.label(egui::RichText::new(format!("CPU {:.0}%  ·  MEM {:.0}%  ·  {} free", self.snap.cpu, self.snap.mem_pct(), free)).size(11.0).color(p.text_faint));
             });
@@ -996,6 +1027,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+            let resp = named(resp, egui::WidgetType::Button, "NeatCraft, go to Smart Care").on_hover_cursor(egui::CursorIcon::PointingHand);
             if let Some(tex) = &self.app_icon {
                 ui.painter().image(
                     tex.id(),
@@ -1011,7 +1043,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(egui::RichText::new("NeatCraft").size(15.5).strong().color(p.text));
-                ui.label(egui::RichText::new("ARTCRAFT SUITE").size(9.0).color(p.text_faint));
+                ui.label(egui::RichText::new("ARTCRAFT SUITE").size(11.0).color(p.text_faint));
             });
             if resp.clicked() {
                 self.page = Page::SmartCare;
@@ -1026,6 +1058,8 @@ impl App {
             let p = pal();
             let active = app.page == page || matches!((app.page, page), (Page::Tool(tl), Page::Module(m)) if tl.module() == Some(m));
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::click());
+            let spoken = if badge_n > 0 { format!("{label}, {badge_n} unread") } else { label.to_string() };
+            let resp = named_on(resp, egui::WidgetType::SelectableLabel, spoken, active);
             let r = rect.shrink2(vec2(8.0, 1.0));
             if active {
                 ui.painter().rect_filled(r, CornerRadius::same(4), p.nav_active);
@@ -1047,13 +1081,13 @@ impl App {
             );
             if badge_n > 0 {
                 let bc = egui::pos2(r.right() - 14.0, r.center().y);
-                ui.painter().circle_filled(bc, 8.0, p.accent);
-                ui.painter().text(bc, Align2::CENTER_CENTER, badge_n.min(99).to_string(), FontId::proportional(9.5), Color32::WHITE);
+                ui.painter().circle_filled(bc, 8.5, p.accent_fill);
+                ui.painter().text(bc, Align2::CENTER_CENTER, badge_n.min(99).to_string(), FontId::proportional(11.0), Color32::WHITE);
             } else if let Some((txt, col)) = tag {
-                let g = ui.painter().layout_no_wrap(txt.to_string(), FontId::proportional(9.0), Color32::WHITE);
+                let g = ui.painter().layout_no_wrap(txt.to_string(), FontId::proportional(10.0), Color32::WHITE);
                 let tw = g.size().x + 8.0;
-                let tr = Rect::from_min_size(egui::pos2(r.right() - tw - 5.0, r.center().y - 7.5), vec2(tw, 15.0));
-                ui.painter().rect_filled(tr, CornerRadius::same(3), col);
+                let tr = Rect::from_min_size(egui::pos2(r.right() - tw - 5.0, r.center().y - 7.5), vec2(tw, 16.0));
+                ui.painter().rect_filled(tr, CornerRadius::same(3), fill_for_white(col));
                 ui.painter().galley(tr.center() - g.size() / 2.0, g, Color32::WHITE);
             }
             if resp.hovered() {
@@ -1063,36 +1097,44 @@ impl App {
                 app.page = page;
             }
         };
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("WORKSPACE").size(10.0).color(p.text_faint));
+        // Short windows scroll the list. Notifications and Settings stay at the bottom.
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let list_h = (ui.available_height() - 80.0).max(80.0);
+        egui::ScrollArea::vertical().id_salt("nav_list").max_height(list_h).auto_shrink([false, false]).show_following(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("WORKSPACE").size(11.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            nav(ui, self, Page::SmartCare, "Smart Care", "smart", 0, None);
+            nav(ui, self, Page::Activity, "My Activity", "activity", 0, None);
+            nav(ui, self, Page::Tools, "My Tools", "tools", 0, None);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("MODULES").size(11.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            for m in Module::ALL {
+                nav(ui, self, Page::Module(m), m.name(), m.glyph(), 0, None);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new("UTILITIES").size(11.0).color(p.text_faint));
+            });
+            ui.add_space(2.0);
+            nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
+            nav(ui, self, Page::Tool(ToolId::Intel), ToolId::Intel.name(), ToolId::Intel.glyph(), 0, None);
+            if crate::platform::os().has_tool(ToolId::Browser) {
+                nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
+            }
+            nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Tasks), ToolId::Tasks.name(), ToolId::Tasks.glyph(), 0, None);
+            nav(ui, self, Page::Tool(ToolId::Monitor), ToolId::Monitor.name(), ToolId::Monitor.glyph(), 0, Some(("LIVE", p.good)));
         });
-        ui.add_space(2.0);
-        nav(ui, self, Page::SmartCare, "Smart Care", "smart", 0, None);
-        nav(ui, self, Page::Activity, "My Activity", "activity", 0, None);
-        nav(ui, self, Page::Tools, "My Tools", "tools", 0, None);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("MODULES").size(10.0).color(p.text_faint));
-        });
-        ui.add_space(2.0);
-        for m in Module::ALL {
-            nav(ui, self, Page::Module(m), m.name(), m.glyph(), 0, None);
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("UTILITIES").size(10.0).color(p.text_faint));
-        });
-        ui.add_space(2.0);
-        nav(ui, self, Page::Tool(ToolId::Vault), ToolId::Vault.name(), ToolId::Vault.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Weather), ToolId::Weather.name(), ToolId::Weather.glyph(), 0, Some(("RADAR", p.accent)));
-        nav(ui, self, Page::Tool(ToolId::Browser), ToolId::Browser.name(), ToolId::Browser.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::WindowManager), ToolId::WindowManager.name(), ToolId::WindowManager.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::CaptureStudio), ToolId::CaptureStudio.name(), ToolId::CaptureStudio.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Tasks), ToolId::Tasks.name(), ToolId::Tasks.glyph(), 0, None);
-        nav(ui, self, Page::Tool(ToolId::Monitor), ToolId::Monitor.name(), ToolId::Monitor.glyph(), 0, Some(("LIVE", p.good)));
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(8.0);
             nav(ui, self, Page::Settings, "Settings", "gear", 0, None);
@@ -1149,10 +1191,12 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame += 1;
         self.poll_jobs();
+        self.update_tick(ctx);
         self.snap = self.monitor.get();
         if self.last_sync.elapsed().as_secs_f32() > 2.0 {
             self.last_sync = Instant::now();
             self.sync_rules();
+            self.intel_watch();
             // Push alerts for official US severe/extreme weather warnings
             if let Ok(pro) = self.weather_ui.pro.lock() {
                 let alerts: Vec<_> = pro.local_alerts.iter().filter(|a| a.severity == "Extreme" || a.severity == "Severe" || a.event.contains("Tornado") || a.event.contains("Hurricane") || a.event.contains("Tsunami")).cloned().collect();
@@ -1220,6 +1264,10 @@ impl eframe::App for App {
         self.handle_tray(ctx);
         self.vault_ui.tick_security(ctx);
 
+        if theme::reduce_motion() != self.p.settings.reduce_motion {
+            theme::set_reduce_motion(self.p.settings.reduce_motion);
+            theme::apply_theme(ctx, self.applied_dark);
+        }
         let want_dark = self.p.settings.theme_mode == ThemeMode::Dark;
         if theme::current_accent_rgb() != self.p.settings.theme_accent {
             theme::set_accent(self.p.settings.theme_accent);
@@ -1237,7 +1285,7 @@ impl eframe::App for App {
             egui::TopBottomPanel::bottom("statusbar")
                 .exact_height(26.0)
                 .frame(egui::Frame::new().fill(sidebar()))
-                .show(ctx, |ui| self.statusbar(ui, ctx));
+                .show(ctx, |ui| self.statusbar(ui));
             egui::SidePanel::left("nav")
                 .exact_width(208.0)
                 .resizable(false)
@@ -1265,11 +1313,14 @@ impl eframe::App for App {
             self.top_menu_popover(ctx);
             self.tray_dropdown_viewport(ctx);
             self.pinned_shot_viewports(ctx);
+            self.update_window(ctx);
             if let Some((msg, at)) = self.toast.clone() {
                 if at.elapsed().as_secs_f32() < 4.0 {
                     egui::Area::new(egui::Id::new("toast")).anchor(Align2::CENTER_BOTTOM, vec2(110.0, -24.0)).show(ctx, |ui| {
                         egui::Frame::new().fill(bg2()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, card_border())).show(ui, |ui| {
-                            ui.label(msg);
+                            let said = ui.label(msg);
+                            // Screen readers read it out when it appears
+                            ui.ctx().accesskit_node_builder(said.id, |n| n.set_live(egui::accesskit::Live::Polite));
                         });
                     });
                 } else {
@@ -1287,6 +1338,17 @@ impl eframe::App for App {
             self.dirty = false;
             self.last_save = Instant::now();
         }
+        let zoom = ctx.zoom_factor();
+        if self.p.settings.text_size != self.applied_zoom {
+            self.applied_zoom = self.p.settings.text_size.clamp(0.8, 2.0);
+            self.p.settings.text_size = self.applied_zoom;
+            ctx.set_zoom_factor(self.applied_zoom);
+        } else if zoom != self.applied_zoom && self.frame > 1 {
+            // Changed with the keyboard, so remember it
+            self.p.settings.text_size = zoom;
+            self.dirty = true;
+        }
+        theme::focus_ring(ctx);
         self.screenshot_tick(ctx);
         let busy = self.views.values().any(|v| v.job.is_some()) || self.ram_job.is_some() || self.lens.job.is_some() || self.screen.is_some() || self.tray_dropdown.is_some();
         ctx.request_repaint_after(std::time::Duration::from_millis(if busy { 50 } else { 200 }));
@@ -1295,6 +1357,12 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.shot.is_none() {
             self.p.save();
+        }
+        // After saving, so the new version reads this one's data
+        if let Some(next) = self.updater.relaunch.take() {
+            if let Err(e) = next.start() {
+                eprintln!("neatcraft: couldn't reopen after the update: {e}");
+            }
         }
     }
 }

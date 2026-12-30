@@ -9,6 +9,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 static DARK_MODE: AtomicBool = AtomicBool::new(false);
 static CUSTOM_ACCENT: AtomicU32 = AtomicU32::new(0x378EF0);
 
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// True when the person asked for less movement.
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed)
+}
+
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, Ordering::Relaxed);
+}
+
 pub fn is_dark() -> bool {
     DARK_MODE.load(Ordering::Relaxed)
 }
@@ -50,8 +61,13 @@ pub struct Palette {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
+    /// For text, icons and lines.
     pub accent: Color32,
+    /// For filled controls that carry white text.
+    pub accent_fill: Color32,
     pub accent_hover: Color32,
+    /// Edge of fields, boxes and buttons.
+    pub control_border: Color32,
     pub coral: Color32,
     pub slate_btn: Color32,
     pub slate_btn_hover: Color32,
@@ -86,7 +102,9 @@ const LIGHT: Palette = Palette {
     warn: Color32::from_rgb(208, 142, 28),
     bad: Color32::from_rgb(212, 68, 72),
     accent: Color32::from_rgb(55, 142, 240),
+    accent_fill: Color32::from_rgb(55, 142, 240),
     accent_hover: Color32::from_rgb(36, 122, 224),
+    control_border: Color32::from_rgb(138, 138, 138),
     coral: Color32::from_rgb(224, 108, 56),
     slate_btn: Color32::from_rgb(236, 236, 236),
     slate_btn_hover: Color32::from_rgb(222, 222, 222),
@@ -121,33 +139,71 @@ const DARK: Palette = Palette {
     warn: Color32::from_rgb(232, 176, 70),
     bad: Color32::from_rgb(236, 91, 98),
     accent: Color32::from_rgb(55, 142, 240),
+    accent_fill: Color32::from_rgb(55, 142, 240),
     accent_hover: Color32::from_rgb(82, 160, 247),
+    control_border: Color32::from_rgb(132, 132, 132),
     coral: Color32::from_rgb(232, 132, 70),
     slate_btn: Color32::from_rgb(64, 64, 64),
     slate_btn_hover: Color32::from_rgb(78, 78, 78),
     slate_btn_text: Color32::from_rgb(238, 238, 238),
 };
 
-#[inline]
-pub fn pal() -> Palette {
-    let dark = is_dark();
+/// WCAG relative luminance of an opaque colour.
+fn luminance(c: Color32) -> f32 {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+/// WCAG contrast ratio, from 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The nearest shade of `c` that small text can use on `on` (WCAG AA, 4.5 to 1).
+pub fn readable_on(c: Color32, on: Color32) -> Color32 {
+    let end = if luminance(on) > 0.18 { Color32::BLACK } else { Color32::WHITE };
+    (0..=50).map(|i| lerp_color(c, end, i as f32 / 50.0)).find(|x| contrast(*x, on) >= 4.6).unwrap_or(end)
+}
+
+/// The nearest shade of `c` that reads as text anywhere in the current theme.
+pub fn readable(c: Color32) -> Color32 {
+    readable_on(c, if is_dark() { DARK.subtle } else { LIGHT.bg_br })
+}
+
+/// The nearest shade of `c` that white text reads on.
+pub fn fill_for_white(c: Color32) -> Color32 {
+    readable_on(c, Color32::WHITE)
+}
+
+fn build_palette(dark: bool, accent: Color32) -> Palette {
     let mut p = if dark { DARK } else { LIGHT };
-    let [r, g, b] = current_accent_rgb();
-    let acc = Color32::from_rgb(r, g, b);
-    p.accent = acc;
-    p.accent_hover = if dark {
-        lerp_color(acc, Color32::WHITE, 0.16)
-    } else {
-        lerp_color(acc, Color32::BLACK, 0.14)
-    };
-    p.card_border_hover = if dark {
-        lerp_color(acc, Color32::from_rgb(90, 90, 90), 0.35)
-    } else {
-        lerp_color(acc, Color32::WHITE, 0.42)
-    };
+    let under = if dark { p.subtle } else { p.bg_br };
+    p.accent = readable_on(accent, under);
+    p.accent_fill = fill_for_white(accent);
+    p.accent_hover = lerp_color(p.accent_fill, Color32::BLACK, 0.16);
+    p.card_border_hover = if dark { lerp_color(accent, Color32::from_rgb(90, 90, 90), 0.35) } else { lerp_color(accent, Color32::WHITE, 0.42) };
     if !dark {
-        p.nav_active = lerp_color(acc, Color32::WHITE, 0.84);
+        p.nav_active = lerp_color(accent, Color32::WHITE, 0.84);
     }
+    for c in [&mut p.good, &mut p.warn, &mut p.bad, &mut p.coral, &mut p.text_faint] {
+        *c = readable_on(*c, under);
+    }
+    p
+}
+
+pub fn pal() -> Palette {
+    thread_local!(static LAST: std::cell::Cell<Option<(bool, [u8; 3], Palette)>> = const { std::cell::Cell::new(None) });
+    let key = (is_dark(), current_accent_rgb());
+    if let Some((.., p)) = LAST.get().filter(|l| (l.0, l.1) == key) {
+        return p;
+    }
+    let [r, g, b] = key.1;
+    let p = build_palette(key.0, Color32::from_rgb(r, g, b));
+    LAST.set(Some((key.0, key.1, p)));
     p
 }
 
@@ -190,6 +246,8 @@ pub fn bad() -> Color32 { pal().bad }
 #[inline]
 pub fn accent() -> Color32 { pal().accent }
 #[inline]
+pub fn accent_fill() -> Color32 { pal().accent_fill }
+#[inline]
 pub fn coral() -> Color32 { pal().coral }
 
 /// A pair of colours that gives each module its own accent.
@@ -209,7 +267,8 @@ pub const fn tint(a: (u8, u8, u8), b: (u8, u8, u8)) -> Tint {
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(
+    // both are premultiplied already
+    Color32::from_rgba_premultiplied(
         l(a.r(), b.r()),
         l(a.g(), b.g()),
         l(a.b(), b.b()),
@@ -217,8 +276,11 @@ pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+/// `c` at the given opacity. egui blends in gamma space, so the color is scaled there too:
+/// `from_rgba_unmultiplied` scales light instead, which turns pale tints neon.
 pub fn with_alpha(c: Color32, a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+    let f = |v: u8| (v as f32 * a as f32 / 255.0).round() as u8;
+    Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), a)
 }
 
 /// Adds system fonts as fallbacks so arrows, symbols and other scripts draw on macOS, Windows and Linux.
@@ -248,6 +310,8 @@ pub fn init_fonts(ctx: &egui::Context) {
 
 pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     DARK_MODE.store(dark, Ordering::Relaxed);
+    // Otherwise egui follows the system's light or dark mode and swaps in its own colors
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     let p = pal();
     let mut style = (*ctx.style()).clone();
     style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
@@ -256,7 +320,7 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.visuals.extreme_bg_color = p.well;
     style.visuals.faint_bg_color = p.subtle;
     style.visuals.override_text_color = Some(p.text);
-    style.visuals.selection.bg_fill = with_alpha(p.accent, if dark { 170 } else { 65 });
+    style.visuals.selection.bg_fill = with_alpha(p.accent_fill, if dark { 190 } else { 46 });
     style.visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     style.visuals.hyperlink_color = p.accent;
     let r = CornerRadius::same(4);
@@ -268,19 +332,25 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
     style.visuals.widgets.inactive.weak_bg_fill = p.subtle;
     style.visuals.widgets.inactive.bg_fill = p.subtle;
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.card_border);
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.control_border);
     style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     style.visuals.widgets.hovered.weak_bg_fill = p.subtle_hover;
     style.visuals.widgets.hovered.bg_fill = p.subtle_hover;
-    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.card_border_hover);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
     style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
-    style.visuals.widgets.active.weak_bg_fill = p.accent;
-    style.visuals.widgets.active.bg_fill = p.accent;
+    let pressed = lerp_color(p.subtle_hover, p.accent, 0.25);
+    style.visuals.widgets.active.weak_bg_fill = pressed;
+    style.visuals.widgets.active.bg_fill = pressed;
+    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
     style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text);
     style.visuals.window_corner_radius = CornerRadius::same(6);
     style.spacing.item_spacing = vec2(7.0, 6.0);
     style.spacing.button_padding = vec2(10.0, 5.0);
-    style.spacing.interact_size.y = 24.0;
+    style.spacing.interact_size.y = 26.0;
+    style.spacing.icon_width = 16.0;
+    // Scroll bars get their own strip instead of covering the cards
+    style.spacing.scroll.floating_allocated_width = 10.0;
+    style.animation_time = if reduce_motion() { 0.0 } else { 0.12 };
     style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(13.0));
     style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.0));
     style.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(20.0));
@@ -362,7 +432,8 @@ pub fn ring_gauge(painter: &egui::Painter, center: Pos2, radius: f32, width: f32
 
 /// Crisp ArtCraft studio card surface; returns inner rect.
 pub fn card(ui: &mut Ui, size: Vec2, hover: bool) -> (Rect, Response) {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // A card that does nothing isn't a stop for the keyboard
+    let (rect, resp) = ui.allocate_exact_size(size, if hover { Sense::click() } else { Sense::hover() });
     let p = pal();
     let hovered = hover && resp.hovered();
     let fill = if hovered { p.card_hover } else { p.card };
@@ -405,8 +476,10 @@ pub fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), fg);
     let size = vec2(galley.size().x + 24.0, 30.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // Painted by hand, so screen readers need to be told what it is
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let bg = if primary {
-        if resp.hovered() { p.accent_hover } else { p.accent }
+        if resp.hovered() { p.accent_hover } else { p.accent_fill }
     } else if resp.hovered() {
         p.slate_btn_hover
     } else {
@@ -414,8 +487,7 @@ pub fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     };
     ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
     if !primary {
-        let edge = if is_dark() { Color32::from_rgb(92, 92, 92) } else { Color32::from_rgb(186, 186, 186) };
-        ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, p.control_border), StrokeKind::Inside);
     }
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     if resp.hovered() {
@@ -426,18 +498,19 @@ pub fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response {
 
 /// The main action button (Scan / Run / Stop) used on tool & module pages.
 pub fn big_round_button(ui: &mut Ui, label: &str, t: Tint, busy_progress: Option<f32>) -> Response {
-    let base = lerp_color(t.a, t.b, 0.55);
+    let base = fill_for_white(lerp_color(t.a, t.b, 0.55));
     let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(14.5), Color32::WHITE);
     let size = vec2((galley.size().x + 48.0).max(140.0), 38.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
     let hovered = resp.hovered();
-    let fill = if hovered { lerp_color(base, Color32::WHITE, 0.10) } else { base };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let fill = if hovered { lerp_color(base, Color32::BLACK, 0.14) } else { base };
     p.rect_filled(rect, CornerRadius::same(4), fill);
     if let Some(prog) = busy_progress {
         let mut bar = rect;
         bar.set_width(rect.width() * prog.clamp(0.0, 1.0));
-        p.rect_filled(bar, CornerRadius::same(4), with_alpha(Color32::WHITE, 45));
+        p.rect_filled(bar, CornerRadius::same(4), with_alpha(Color32::BLACK, 60));
     }
     p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, with_alpha(Color32::WHITE, 36)), StrokeKind::Inside);
     p.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
@@ -453,8 +526,9 @@ pub fn pill_button(ui: &mut Ui, label: &str, t: Tint) -> Response {
     let size = vec2(galley.size().x + 24.0, 30.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
-    let base = lerp_color(t.a, t.b, 0.5);
-    let fill = if resp.hovered() { lerp_color(base, Color32::WHITE, 0.12) } else { base };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let base = fill_for_white(lerp_color(t.a, t.b, 0.5));
+    let fill = if resp.hovered() { lerp_color(base, Color32::BLACK, 0.14) } else { base };
     p.rect_filled(rect, CornerRadius::same(4), fill);
     p.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
     if resp.hovered() {
@@ -463,22 +537,30 @@ pub fn pill_button(ui: &mut Ui, label: &str, t: Tint) -> Response {
     resp
 }
 
+/// The fill and the text colour of a small tag. The fill hides what is under it, so the text is
+/// as easy to read on a selected row as on a plain one.
+pub fn tag_colors(color: Color32) -> (Color32, Color32) {
+    let fill = lerp_color(card_bg(), color, if is_dark() { 0.15 } else { 0.1 });
+    (fill, readable_on(color, fill))
+}
+
 /// Compact studio badge.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(10.5), color);
+    let (fill, color) = tag_colors(color);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(11.0), color);
     let size = vec2(galley.size().x + 12.0, 18.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(4), with_alpha(color, if is_dark() { 36 } else { 24 }));
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
     ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, with_alpha(color, 70)), StrokeKind::Inside);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
 /// Compact solid-color studio tag.
 pub fn solid_pill(painter: &egui::Painter, pos: Pos2, label: &str, fill: Color32) -> f32 {
-    let g = painter.layout_no_wrap(label.to_owned(), FontId::proportional(10.0), Color32::WHITE);
+    let g = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.0), Color32::WHITE);
     let size = vec2(g.size().x + 10.0, 17.0);
     let rect = Rect::from_min_size(pos2(pos.x, pos.y - size.y / 2.0), size);
-    painter.rect_filled(rect, CornerRadius::same(3), fill);
+    painter.rect_filled(rect, CornerRadius::same(3), fill_for_white(fill));
     painter.galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
     size.x
 }
@@ -962,6 +1044,13 @@ pub fn glyph(painter: &egui::Painter, kind: &str, c: Pos2, s: f32, color: Color3
             painter.circle_stroke(c + vec2(0.14, 0.06) * s, s * 0.22, st);
             painter.line_segment([c + vec2(-0.28, 0.30) * s, c + vec2(0.36, 0.30) * s], st);
         }
+        "intel" => {
+            painter.circle_stroke(c, s * 0.40, st);
+            painter.line_segment([c + vec2(-0.40, 0.0) * s, c + vec2(0.40, 0.0) * s], st);
+            let side = |k: f32| (0..=12).map(|i| { let a = std::f32::consts::PI * i as f32 / 12.0; c + vec2(k * a.sin(), -a.cos()) * 0.40 * s }).collect::<Vec<_>>();
+            painter.add(Shape::line(side(0.45), st));
+            painter.add(Shape::line(side(-0.45), st));
+        }
         "vault" => {
             let body = Rect::from_center_size(c + vec2(0.0, 0.14) * s, vec2(0.68, 0.50) * s);
             painter.rect_stroke(body, CornerRadius::same(2), st, StrokeKind::Middle);
@@ -1007,7 +1096,7 @@ pub fn hero_orb(painter: &egui::Painter, center: Pos2, radius: f32, t: Tint, kin
     painter.circle_stroke(center, radius, Stroke::new(2.0_f32, with_alpha(base, 140)));
     let ring_r = radius * 1.18;
     painter.circle_stroke(center, ring_r, Stroke::new(1.0_f32, with_alpha(base, 60)));
-    if phase != 0.0 {
+    if phase != 0.0 && !reduce_motion() {
         painter.circle_filled(center + vec2(phase.cos(), phase.sin()) * ring_r, 3.5, base);
     }
     glyph(painter, kind, center, radius * 0.88, base);
@@ -1017,4 +1106,260 @@ pub fn hero_orb(painter: &egui::Painter, center: Pos2, radius: f32, t: Tint, kin
 pub fn page_background(painter: &egui::Painter, rect: Rect, _t: Tint) {
     let p = pal();
     quad_gradient(painter, rect, p.bg_tl, p.bg_tr, p.bg_bl, p.bg_br);
+}
+
+// ------------------------------------------------------------ reach and names
+
+/// Tells screen readers what a control painted by hand is.
+pub fn named(resp: Response, kind: egui::WidgetType, label: impl Into<String>) -> Response {
+    let label = label.into();
+    resp.widget_info(|| egui::WidgetInfo::labeled(kind, true, &label));
+    resp
+}
+
+/// Like [`named`], for a control that is on or off, such as a tab.
+pub fn named_on(resp: Response, kind: egui::WidgetType, label: impl Into<String>, on: bool) -> Response {
+    let label = label.into();
+    resp.widget_info(|| egui::WidgetInfo::selected(kind, true, on, &label));
+    resp
+}
+
+/// A one-line text field with room around its text and a hint that doesn't look like an answer.
+/// Screen readers get the hint as its name, or what [`Field::named`] says.
+pub struct Field<'a> {
+    edit: egui::TextEdit<'a>,
+    name: String,
+}
+
+pub fn field<'a>(text: &'a mut dyn egui::TextBuffer, hint: &str) -> Field<'a> {
+    let edit = egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(8, 5)).hint_text(egui::RichText::new(hint).color(text_faint()));
+    Field { edit, name: hint.trim_end_matches('…').to_string() }
+}
+
+impl Field<'_> {
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+    pub fn desired_width(mut self, w: f32) -> Self {
+        self.edit = self.edit.desired_width(w);
+        self
+    }
+    pub fn password(mut self, on: bool) -> Self {
+        self.edit = self.edit.password(on);
+        self
+    }
+    /// Without a box of its own, for fields that sit in one already.
+    pub fn bare(mut self) -> Self {
+        self.edit = self.edit.frame(false).margin(egui::Margin::symmetric(2, 5));
+        self
+    }
+}
+
+impl egui::Widget for Field<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let resp = ui.add(self.edit);
+        name_field(&resp, &self.name);
+        resp
+    }
+}
+
+/// Names a text box or slider that egui leaves without one.
+pub fn name_field(resp: &Response, name: &str) {
+    resp.ctx.accesskit_node_builder(resp.id, |n| n.set_label(name));
+}
+
+/// Gives a name to what an `add` call returned.
+pub trait Called: Sized {
+    fn called(self, name: &str) -> Self;
+}
+
+impl Called for Response {
+    fn called(self, name: &str) -> Self {
+        name_field(&self, name);
+        self
+    }
+}
+
+/// Text that opens something, as tall as a finger or a shaky pointer needs.
+pub fn text_link(ui: &mut Ui, label: &str) -> Response {
+    let text = egui::RichText::new(label).color(accent());
+    let resp = ui.add(egui::Button::new(text).frame(false).truncate().min_size(vec2(24.0, 24.0))).on_hover_cursor(egui::CursorIcon::PointingHand);
+    named(resp, egui::WidgetType::Link, label)
+}
+
+/// A small button that shows a sign, with its meaning for the pointer and for screen readers.
+pub fn icon_button(ui: &mut Ui, sign: &str, meaning: &str) -> Response {
+    named(ui.add(egui::Button::new(sign).min_size(vec2(26.0, 26.0))).on_hover_text(meaning), egui::WidgetType::Button, meaning)
+}
+
+/// Lets the arrow keys work a control the keyboard is on, instead of leaving it.
+pub fn keep_arrows(ui: &Ui, resp: &Response) {
+    if resp.has_focus() {
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
+    }
+}
+
+/// The way back to the page above this one.
+pub fn back_link(ui: &mut Ui, to: &str) -> Response {
+    let text = egui::RichText::new(format!("‹ {to}")).color(text_dim());
+    let resp = ui.add(egui::Button::new(text).frame(false).min_size(vec2(24.0, 26.0))).on_hover_cursor(egui::CursorIcon::PointingHand);
+    named(resp, egui::WidgetType::Link, format!("Back to {to}"))
+}
+
+/// Widens a panel to the space that is left, so the last card in a row ends at the page's edge.
+pub fn fill_width(ui: &mut Ui) {
+    let w = ui.available_width();
+    ui.set_width(w);
+}
+
+/// One of a row of rounded tabs.
+pub fn tab_pill(ui: &mut Ui, label: &str, on: bool) -> Response {
+    let p = pal();
+    let fg = if on { Color32::WHITE } else { p.text_dim };
+    let g = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), fg);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 28.0), Sense::click());
+    let resp = named_on(resp, egui::WidgetType::SelectableLabel, label, on).on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().rect_filled(r, CornerRadius::same(7), if on { p.accent_fill } else if resp.hovered() { p.subtle_hover } else { p.card });
+    if !on {
+        ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, p.card_border), StrokeKind::Inside);
+    }
+    ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+    resp
+}
+
+/// "1 item", "2 items".
+pub fn count(n: impl std::fmt::Display, one: &str) -> String {
+    let n = n.to_string();
+    if n == "1" { format!("1 {one}") } else { format!("{n} {one}s") }
+}
+
+/// Outlines what the keyboard is on. egui only marks its own widgets, and faintly.
+pub fn focus_ring(ctx: &egui::Context) {
+    let Some(resp) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { return };
+    let area = resp.interact_rect.expand(3.0);
+    let p = ctx.layer_painter(resp.layer_id).with_clip_rect(area);
+    let rect = resp.rect.intersect(resp.interact_rect);
+    if rect.is_positive() {
+        p.rect_stroke(rect, CornerRadius::same(5), Stroke::new(2.0_f32, pal().accent), StrokeKind::Outside);
+    }
+}
+
+/// Brings the control the keyboard moved to into view. Call it first inside a scroll area.
+pub fn follow_focus(ui: &Ui) {
+    let Some(id) = ui.memory(|m| m.focused()) else { return };
+    let key = egui::Id::new("followed_focus");
+    if ui.data(|d| d.get_temp::<egui::Id>(key)) == Some(id) {
+        return;
+    }
+    let Some(resp) = ui.ctx().read_response(id) else { return };
+    let col = ui.max_rect().x_range();
+    if resp.layer_id != ui.layer_id() || !col.contains(resp.rect.center().x) {
+        return;
+    }
+    // Only what a scroll area cut off needs moving
+    if resp.interact_rect.height() + 1.0 < resp.rect.height() {
+        ui.scroll_to_rect(resp.rect.expand(8.0), None);
+    }
+    ui.data_mut(|d| d.insert_temp(key, id));
+}
+
+/// The page keys, Home, End and the up and down arrows move a scroll area the keyboard is on.
+fn scroll_keys<R>(ui: &Ui, out: &mut egui::scroll_area::ScrollAreaOutput<R>) {
+    let (view, all) = (out.inner_rect.size(), out.content_size);
+    let far = (all - view).max(Vec2::ZERO);
+    if far.max_elem() < 1.0 {
+        return;
+    }
+    let area = out.id.with("area");
+    let bars = [out.id.with(0_usize), out.id.with(1_usize)];
+    for (id, name) in [(area, "Scrollable area"), (bars[0], "Scroll bar"), (bars[1], "Scroll bar")] {
+        if ui.ctx().read_response(id).is_some() {
+            ui.ctx().accesskit_node_builder(id, |n| {
+                n.set_label(name);
+                n.set_role(if id == area { egui::accesskit::Role::ScrollView } else { egui::accesskit::Role::ScrollBar });
+            });
+        }
+    }
+    let Some(on) = ui.memory(|m| m.focused()).filter(|f| *f == area || bars.contains(f)) else { return };
+    // Lists that only run sideways use the left and right arrows
+    let d = if far.y >= 1.0 { 1 } else { 0 };
+    let filter = egui::EventFilter { vertical_arrows: d == 1, horizontal_arrows: d == 0, ..Default::default() };
+    ui.memory_mut(|m| m.set_focus_lock_filter(on, filter));
+    let (back, fwd) = if d == 1 { (egui::Key::ArrowUp, egui::Key::ArrowDown) } else { (egui::Key::ArrowLeft, egui::Key::ArrowRight) };
+    let page = (view[d] - 40.0).max(40.0);
+    let mut step = 0.0;
+    ui.input(|i| {
+        for (key, by) in [(back, -48.0), (fwd, 48.0), (egui::Key::PageUp, -page), (egui::Key::PageDown, page), (egui::Key::Home, -all[d]), (egui::Key::End, all[d])] {
+            step += i.num_presses(key) as f32 * by;
+        }
+    });
+    if step != 0.0 {
+        out.state.offset[d] = (out.state.offset[d] + step).clamp(0.0, far[d]);
+        out.state.store(ui.ctx(), out.id);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// A scroll area that follows the keyboard.
+pub trait FollowFocus {
+    fn show_following<R>(self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R>;
+    /// For long lists of rows of one height, of which only those in view are drawn.
+    fn show_rows_following<R>(self, ui: &mut Ui, height: f32, rows: usize, f: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R) -> egui::scroll_area::ScrollAreaOutput<R>;
+}
+
+impl FollowFocus for egui::ScrollArea {
+    fn show_following<R>(self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let mut out = self.show(ui, |ui| {
+            follow_focus(ui);
+            f(ui)
+        });
+        scroll_keys(ui, &mut out);
+        out
+    }
+    fn show_rows_following<R>(self, ui: &mut Ui, height: f32, rows: usize, f: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let mut out = self.show_rows(ui, height, rows, |ui, range| {
+            follow_focus(ui);
+            f(ui, range)
+        });
+        scroll_keys(ui, &mut out);
+        out
+    }
+}
+
+/// The theme belongs to the whole app, so tests that set or read it take turns.
+#[cfg(test)]
+pub static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_accent_stays_readable() {
+        for dark in [false, true] {
+            let p = if dark { DARK } else { LIGHT };
+            for (r, g, b) in [(55, 142, 240), (36, 174, 132), (224, 146, 36), (124, 96, 238), (228, 92, 74), (255, 255, 0), (0, 0, 0), (255, 255, 255)] {
+                let p2 = build_palette(dark, Color32::from_rgb(r, g, b));
+                for (what, ratio) in [("link", contrast(p2.accent, p.card)), ("button", contrast(Color32::WHITE, p2.accent_fill)), ("button under the pointer", contrast(Color32::WHITE, p2.accent_hover))] {
+                    assert!(ratio >= 4.45, "{what} with accent {r},{g},{b}, dark {dark}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chosen_theme_wins_over_the_system() {
+        let _turn = ONE_AT_A_TIME.lock();
+        for (dark, system) in [(true, egui::Theme::Light), (false, egui::Theme::Dark)] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                assert_eq!(ctx.style().visuals.dark_mode, dark);
+                assert_eq!(ctx.style().visuals.override_text_color, Some(if dark { DARK.text } else { LIGHT.text }));
+            });
+        }
+    }
 }

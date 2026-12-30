@@ -225,7 +225,7 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
         }
         #[cfg(target_os = "macos")]
         {
-            let mut cmd = std::process::Command::new("screencapture");
+            let mut cmd = crate::fsutil::command("screencapture");
             match mode {
                 CaptureMode::Area => {
                     cmd.args(["-i", "-x"]);
@@ -271,21 +271,17 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
         #[cfg(target_os = "windows")]
         {
             let _ = mode;
-            let p_str = save_path.to_string_lossy().replace('\'', "''");
+            let p_str = crate::fsutil::ps_quote(&save_path.to_string_lossy());
             let ps = format!(
                 "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
                  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
                  $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); \
                  $g = [System.Drawing.Graphics]::FromImage($bmp); \
                  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); \
-                 $bmp.Save('{p_str}', [System.Drawing.Imaging.ImageFormat]::Png); \
+                 $bmp.Save({p_str}, [System.Drawing.Imaging.ImageFormat]::Png); \
                  $g.Dispose(); $bmp.Dispose()"
             );
-            let ok = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", &ps])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
+            let ok = crate::fsutil::powershell(&ps).is_ok();
             if ok && save_path.exists() {
                 if let Ok(im) = image::open(&save_path) {
                     if let Ok(mut g) = out.lock() {
@@ -297,7 +293,7 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
                 }
             }
             if let Ok(mut g) = out.lock() {
-                g.error = Some("Windows screen capture failed.".into());
+                g.error = Some("The screen couldn't be captured.".into());
                 g.done = true;
             }
         }
@@ -323,7 +319,7 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
             };
             let mut captured = false;
             for (bin, args) in attempts {
-                if std::process::Command::new(bin).args(&args).status().map(|s| s.success()).unwrap_or(false) && save_path.exists() {
+                if crate::fsutil::command(bin).args(&args).status().map(|s| s.success()).unwrap_or(false) && save_path.exists() {
                     captured = true;
                     break;
                 }
@@ -339,7 +335,7 @@ pub fn spawn_capture(mode: CaptureMode, delay_secs: u32, save_path: PathBuf) -> 
                 }
             }
             if let Ok(mut g) = out.lock() {
-                g.error = Some("Install grim (Wayland) or gnome-screenshot / scrot (X11) for Linux screen capture.".into());
+                g.error = Some("Install grim (Wayland) or gnome-screenshot / scrot (X11) to capture the screen.".into());
                 g.done = true;
             }
         }
@@ -405,7 +401,7 @@ print(lines.joined(separator: "\n"))
 "#;
             let script_path = std::env::temp_dir().join("neatcraft_vision_ocr.swift");
             let _ = std::fs::write(&script_path, swift);
-            match std::process::Command::new("swift").arg(&script_path).arg(&tmp).output() {
+            match crate::fsutil::command("swift").arg(&script_path).arg(&tmp).output() {
                 Ok(o) if o.status.success() => {
                     let txt = String::from_utf8_lossy(&o.stdout).trim().to_string();
                     if let Ok(mut g) = out.lock() {
@@ -430,7 +426,7 @@ print(lines.joined(separator: "\n"))
         }
         #[cfg(not(target_os = "macos"))]
         {
-            match std::process::Command::new("tesseract").arg(&tmp).arg("stdout").output() {
+            match crate::fsutil::command("tesseract").arg(&tmp).arg("stdout").output() {
                 Ok(o) if o.status.success() => {
                     let txt = String::from_utf8_lossy(&o.stdout).trim().to_string();
                     if let Ok(mut g) = out.lock() {
@@ -440,7 +436,7 @@ print(lines.joined(separator: "\n"))
                 }
                 _ => {
                     if let Ok(mut g) = out.lock() {
-                        g.error = Some("Install Tesseract OCR (`tesseract`) on Windows/Linux to extract text from screenshots.".into());
+                        g.error = Some(if cfg!(target_os = "windows") { "Install Tesseract to extract text from screenshots: winget install UB-Mannheim.TesseractOCR" } else { "Install tesseract-ocr from your package manager to extract text from screenshots." }.into());
                         g.done = true;
                     }
                 }
@@ -455,9 +451,9 @@ print(lines.joined(separator: "\n"))
 pub fn copy_png_to_clipboard(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let p = path.to_string_lossy().replace('"', "\\\"");
+        let p = crate::fsutil::applescript_escape(&path.to_string_lossy());
         let script = format!("set the clipboard to (read (POSIX file \"{p}\") as «class PNGf»)");
-        let st = std::process::Command::new("osascript")
+        let st = crate::fsutil::command("osascript")
             .args(["-e", &script])
             .status()
             .map_err(|e| e.to_string())?;
@@ -469,16 +465,15 @@ pub fn copy_png_to_clipboard(path: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let p = path.to_string_lossy().replace('\'', "''");
-        let ps = format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{p}'))");
-        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).status();
-        Ok(())
+        let p = crate::fsutil::ps_quote(&path.to_string_lossy());
+        let ps = format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile({p}))");
+        crate::fsutil::powershell(&ps).map(|_| ())
     }
     #[cfg(target_os = "linux")]
     {
         if let Ok(bytes) = std::fs::read(path) {
             for (cmd, args) in [("wl-copy", &["--type", "image/png"][..]), ("xclip", &["-selection", "clipboard", "-t", "image/png"][..])] {
-                if let Ok(mut ch) = std::process::Command::new(cmd).args(args).stdin(std::process::Stdio::piped()).spawn() {
+                if let Ok(mut ch) = crate::fsutil::command(cmd).args(args).stdin(std::process::Stdio::piped()).spawn() {
                     if let Some(mut stdin) = ch.stdin.take() {
                         use std::io::Write;
                         let _ = stdin.write_all(&bytes);

@@ -1,5 +1,6 @@
 //! Every tool the app offers, which module it lives in, and how it is shown.
 
+use crate::platform::{os, Os};
 use crate::stats::Cat;
 use crate::theme::{tint, Tint};
 
@@ -42,26 +43,40 @@ impl Module {
         }
     }
     pub fn blurb(self) -> &'static str {
+        self.blurb_on(os())
+    }
+    pub fn blurb_on(self, os: Os) -> &'static str {
         match self {
-            Module::Cleanup => "Clear out caches, logs, mail attachments and full Trash bins.",
+            Module::Cleanup => match os {
+                Os::Mac => "Clear out caches, logs, mail attachments and full Trash bins.",
+                Os::Windows => "Clear out temporary files, app caches, error reports and the Recycle Bin.",
+                Os::Linux => "Clear out caches, logs, old packages and the Trash.",
+            },
             Module::Protection => "Check for threats and remove traces of your activity.",
-            Module::Performance => "Keep startup quick and your Mac running smoothly.",
-            Module::Applications => "Remove, reset and update apps completely.",
+            Module::Performance => match os {
+                Os::Mac => "Keep startup quick and your Mac running smoothly.",
+                Os::Windows => "Keep startup quick and your PC running smoothly.",
+                Os::Linux => "Keep startup quick and your computer running smoothly.",
+            },
+            Module::Applications if os == Os::Mac => "Remove, reset and update apps completely.",
+            Module::Applications => "Remove and update apps, and clear out old installers.",
             Module::Clutter => "Find big, old, duplicate and forgotten files.",
         }
     }
     pub fn tools(self) -> Vec<ToolId> {
-        ToolId::ALL.iter().copied().filter(|t| t.module() == Some(self)).collect()
+        ToolId::available().filter(|t| t.module() == Some(self)).collect()
     }
     /// Tools run when the module's big Scan button is pressed.
     pub fn scan_tools(self) -> Vec<ToolId> {
-        match self {
+        let mut v = match self {
             Module::Cleanup => vec![ToolId::Junk, ToolId::MailAttachments, ToolId::Trash],
             Module::Protection => vec![ToolId::Malware, ToolId::Privacy],
             Module::Performance => vec![ToolId::Maintenance, ToolId::LoginItems, ToolId::BackgroundItems],
             Module::Applications => vec![ToolId::Updater, ToolId::Leftovers, ToolId::Installers],
             Module::Clutter => vec![ToolId::Downloads, ToolId::Duplicates, ToolId::LargeOld],
-        }
+        };
+        v.retain(|t| os().has_tool(*t));
+        v
     }
 }
 
@@ -92,6 +107,7 @@ pub enum ToolId {
     AiClutter,
     Vault,
     Weather,
+    Intel,
     Browser,
     ScreenClean,
     Monitor,
@@ -103,7 +119,7 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 33] = [
+    pub const ALL: [ToolId; 34] = [
         ToolId::Junk,
         ToolId::MailAttachments,
         ToolId::Trash,
@@ -131,6 +147,7 @@ impl ToolId {
         ToolId::AiClutter,
         ToolId::Vault,
         ToolId::Weather,
+        ToolId::Intel,
         ToolId::Browser,
         ToolId::ScreenClean,
         ToolId::Monitor,
@@ -138,6 +155,11 @@ impl ToolId {
         ToolId::CaptureStudio,
         ToolId::Tasks,
     ];
+
+    /// Every tool that works on this system.
+    pub fn available() -> impl Iterator<Item = ToolId> {
+        ToolId::ALL.iter().copied().filter(|t| os().has_tool(*t))
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -166,6 +188,7 @@ impl ToolId {
             ToolId::AiClutter => "ai",
             ToolId::Vault => "vault",
             ToolId::Weather => "weather",
+            ToolId::Intel => "intel",
             ToolId::Browser => "browser",
             ToolId::ScreenClean => "screen",
             ToolId::Monitor => "monitor",
@@ -178,18 +201,22 @@ impl ToolId {
     }
 
     pub fn from_key(k: &str) -> Option<ToolId> {
-        ToolId::ALL.iter().copied().find(|t| t.key() == k)
+        ToolId::available().find(|t| t.key() == k)
     }
 
     pub fn name(self) -> &'static str {
+        self.name_on(os())
+    }
+
+    pub fn name_on(self, os: Os) -> &'static str {
         match self {
             ToolId::Junk => "System Junk",
             ToolId::MailAttachments => "Mail Attachments",
-            ToolId::Trash => "Trash Bins",
+            ToolId::Trash => os.trash_tool(),
             ToolId::Malware => "Malware Removal",
             ToolId::Privacy => "Privacy",
             ToolId::Permissions => "App Permissions",
-            ToolId::LoginItems => "Login Items",
+            ToolId::LoginItems => os.startup_apps(),
             ToolId::BackgroundItems => "Background Items",
             ToolId::Maintenance => "Maintenance Tasks",
             ToolId::Snapshots => "Time Machine Snapshots",
@@ -208,6 +235,7 @@ impl ToolId {
             ToolId::AiClutter => "AI Clutter",
             ToolId::Vault => "Password Vault",
             ToolId::Weather => "Weather",
+            ToolId::Intel => "Intel",
             ToolId::Browser => "Browser Care",
             ToolId::ScreenClean => "Screen Cleaning",
             ToolId::Monitor => "System Monitor",
@@ -220,23 +248,55 @@ impl ToolId {
     }
 
     pub fn blurb(self) -> &'static str {
+        self.blurb_on(os())
+    }
+
+    pub fn blurb_on(self, os: Os) -> &'static str {
         match self {
-            ToolId::Junk => "Caches, logs, broken downloads, unused languages and developer junk.",
+            ToolId::Junk => match os {
+                Os::Mac => "Caches, logs, broken downloads, unused languages and developer junk.",
+                Os::Windows => "Temporary files, app caches, error reports, broken downloads and old update files.",
+                Os::Linux => "App caches, thumbnails, logs, broken downloads and leftover package files.",
+            },
             ToolId::MailAttachments => "Local copies of email attachments you've already seen.",
-            ToolId::Trash => "Empty every Trash on your Mac and connected drives.",
+            ToolId::Trash => match os {
+                Os::Mac => "Empty every Trash on your Mac and connected drives.",
+                Os::Windows => "Empty the Recycle Bin on every drive.",
+                Os::Linux => "Empty the Trash in your home folder and on connected drives.",
+            },
             ToolId::Malware => "Layered threat check: signatures, rules, a learned model and behavior.",
             ToolId::Privacy => "Browsing history, recent items and other activity traces.",
             ToolId::Permissions => "See and take back camera, microphone and other access.",
             ToolId::LoginItems => "Apps that open automatically when you log in.",
-            ToolId::BackgroundItems => "Helpers and agents that run behind the scenes.",
-            ToolId::Maintenance => "Flush DNS, reindex Spotlight, run housekeeping scripts.",
+            ToolId::BackgroundItems => match os {
+                Os::Mac => "Helpers and agents that run behind the scenes.",
+                Os::Windows => "Services and scheduled tasks that apps added.",
+                Os::Linux => "Your systemd services, and ones added by hand.",
+            },
+            ToolId::Maintenance => match os {
+                Os::Mac => "Flush DNS, reindex Spotlight, run housekeeping scripts.",
+                Os::Windows => "Flush DNS, optimize drives, repair system files.",
+                Os::Linux => "Flush DNS, trim drives, shrink the system journal.",
+            },
             ToolId::Snapshots => "Local Time Machine copies that hold on to disk space.",
             ToolId::FreeRam => "Make room in memory for the apps you're using.",
-            ToolId::Uninstaller => "Remove apps along with all their support files.",
+            ToolId::Uninstaller => match os {
+                Os::Mac => "Remove apps along with all their support files.",
+                Os::Windows => "Remove apps with their own uninstallers, biggest first.",
+                Os::Linux => "Remove Flatpak, Snap and system packages.",
+            },
             ToolId::Leftovers => "Files left behind by apps you already deleted.",
-            ToolId::Updater => "Apps with newer versions available.",
+            ToolId::Updater => match os {
+                Os::Mac => "Apps with newer versions available.",
+                Os::Windows => "Apps winget can bring up to date.",
+                Os::Linux => "Updates from your package manager, Flatpak and Snap.",
+            },
             ToolId::AppReset => "Return an app to its first-launch state.",
-            ToolId::Installers => "Disk images and packages you've already installed.",
+            ToolId::Installers => match os {
+                Os::Mac => "Disk images and packages you've already installed.",
+                Os::Windows => "Setup programs and installer packages you've already used.",
+                Os::Linux => "Package files you've already installed.",
+            },
             ToolId::SpaceLens => "A bubble map of what fills your disk.",
             ToolId::Duplicates => "Identical files stored in more than one place.",
             ToolId::DuplicateDownloads => "The same download saved again and again.",
@@ -246,13 +306,18 @@ impl ToolId {
             ToolId::AiClutter => "Caches, logs and models left by AI tools.",
             ToolId::Vault => "Zero-knowledge encrypted vault for logins, passkeys, 2FA, SSH keys, secrets and security audits.",
             ToolId::Weather => "Live NEXRAD & global radar, satellite, severe alerts, soundings, forecast models, hurricanes and air quality.",
+            ToolId::Intel => "World map of earthquakes, satellites, undersea cables, and day and night.",
             ToolId::Browser => "Close forgotten tabs and duplicates in your browser.",
             ToolId::ScreenClean => "Lock input for two minutes to wipe your screen.",
             ToolId::Monitor => "CPU, memory, disks, network, sensors, weather and clocks.",
             ToolId::WindowManager => "Snap, tile, nudge, move across displays and switch open windows.",
             ToolId::CaptureStudio => "Capture screenshots, annotate, blur, OCR text, measure and pin.",
             ToolId::NetGuard => "Audit live outgoing connections, code signatures, rules and VirusTotal.",
-            ToolId::DevPackages => "Manage Homebrew formulae, PKG receipts, app slimming and dev caches.",
+            ToolId::DevPackages => match os {
+                Os::Mac => "Manage Homebrew formulae, PKG receipts, app slimming and dev caches.",
+                Os::Windows => "Developer caches and everything winget knows is installed.",
+                Os::Linux => "Developer caches and your distribution's packages.",
+            },
             ToolId::Tasks => "Quick-add tasks in natural language with projects, recurring dates and boards.",
         }
     }
@@ -265,7 +330,7 @@ impl ToolId {
             LoginItems | BackgroundItems | Maintenance | Snapshots | FreeRam => Module::Performance,
             Uninstaller | Leftovers | Updater | AppReset | Installers | DevPackages => Module::Applications,
             SpaceLens | Duplicates | DuplicateDownloads | Similar | LargeOld | Downloads | AiClutter => Module::Clutter,
-            Vault | Weather | Browser | ScreenClean | Monitor | WindowManager | CaptureStudio | Tasks => return None,
+            Vault | Weather | Intel | Browser | ScreenClean | Monitor | WindowManager | CaptureStudio | Tasks => return None,
         })
     }
 
@@ -274,6 +339,7 @@ impl ToolId {
             ToolId::SpaceLens => "spacelens",
             ToolId::Vault => "vault",
             ToolId::Weather => "weather",
+            ToolId::Intel => "intel",
             ToolId::Browser => "browser",
             ToolId::ScreenClean => "screen",
             ToolId::Monitor => "monitor",
@@ -292,6 +358,7 @@ impl ToolId {
         match self {
             ToolId::Vault => tint((55, 142, 240), (32, 92, 200)),
             ToolId::Weather => tint((56, 174, 245), (36, 122, 224)),
+            ToolId::Intel => tint((46, 176, 172), (52, 84, 190)),
             ToolId::Browser => tint((120, 230, 170), (40, 150, 170)),
             ToolId::ScreenClean => tint((180, 170, 255), (90, 70, 200)),
             ToolId::Monitor => tint((140, 220, 255), (110, 90, 255)),
@@ -311,6 +378,7 @@ impl ToolId {
             ToolId::SpaceLens
                 | ToolId::Vault
                 | ToolId::Weather
+                | ToolId::Intel
                 | ToolId::ScreenClean
                 | ToolId::Monitor
                 | ToolId::FreeRam
@@ -368,7 +436,7 @@ impl ToolId {
                 }
             }
             ToolId::Browser => Cat::Browsers,
-            ToolId::Vault | ToolId::Weather | ToolId::ScreenClean | ToolId::Monitor | ToolId::WindowManager | ToolId::CaptureStudio | ToolId::NetGuard | ToolId::DevPackages | ToolId::Tasks => Cat::MaintenanceTask,
+            ToolId::Vault | ToolId::Weather | ToolId::Intel | ToolId::ScreenClean | ToolId::Monitor | ToolId::WindowManager | ToolId::CaptureStudio | ToolId::NetGuard | ToolId::DevPackages | ToolId::Tasks => Cat::MaintenanceTask,
         }
     }
 
@@ -385,6 +453,7 @@ impl ToolId {
             ToolId::AppReset => "Reset",
             ToolId::Snapshots => "Thin",
             ToolId::Browser => "Close Tabs",
+            ToolId::LoginItems | ToolId::BackgroundItems if os() == Os::Windows => "Turn Off",
             _ => "Remove",
         }
     }

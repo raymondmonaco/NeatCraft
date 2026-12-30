@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const STATE_SYNC_FILE: &str = "neatcraft-state-sync.json";
-const VAULT_SYNC_FILE: &str = "NeatCraft-Vault.ncvault";
+pub const VAULT_SYNC_FILE: &str = "NeatCraft-Vault.ncvault";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SyncBundle {
@@ -181,6 +181,8 @@ pub struct SyncReport {
     pub merged_locations: usize,
     pub merged_tasks: usize,
     pub vault_synced: bool,
+    /// What kept the password vault from syncing, for the person to sort out.
+    pub vault_problem: Option<String>,
     pub peer_os: Option<String>,
 }
 
@@ -196,10 +198,14 @@ pub fn sync_now(local: &mut Persisted, sync_dir: &Path) -> Result<SyncReport, St
     if state_file.exists() {
         if let Ok(raw) = std::fs::read_to_string(&state_file) {
             if let Ok(remote) = serde_json::from_str::<SyncBundle>(&raw) {
-                peer_os = Some(remote.source_os.clone());
-                let (l, t) = merge_bundle(local, &remote);
-                merged_locations = l;
-                merged_tasks = t;
+                // Our own last copy has nothing new, and merging it would bring back whatever was
+                // deleted here since
+                if Some(remote.updated_ts) != local.last_sync_ts || remote.source_os != current_os_label() {
+                    peer_os = Some(remote.source_os.clone());
+                    let (l, t) = merge_bundle(local, &remote);
+                    merged_locations = l;
+                    merged_tasks = t;
+                }
             }
         }
     }
@@ -217,54 +223,90 @@ pub fn sync_now(local: &mut Persisted, sync_dir: &Path) -> Result<SyncReport, St
         battery_history: local.battery_history.clone(),
     };
     let json = serde_json::to_string_pretty(&out_bundle).map_err(|e| e.to_string())?;
-    let tmp = state_file.with_extension("json.tmp");
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &state_file).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic(&state_file, json.as_bytes()).map_err(|e| e.to_string())?;
 
-    // Sync zero-knowledge encrypted Password Vault (newest mtime wins; ciphertext-only on disk!)
-    let local_vault = crate::vault::vault_path();
-    let remote_vault = sync_dir.join(VAULT_SYNC_FILE);
-    let mut vault_synced = false;
-    let mtime = |p: &Path| {
-        std::fs::metadata(p)
-            .and_then(|m| m.modified())
-            .ok()
+    let (vault_synced, vault_problem) = match sync_vault(&crate::vault::vault_path(), &sync_dir.join(VAULT_SYNC_FILE)) {
+        Ok(done) => (done, None),
+        Err(e) => (false, Some(e)),
     };
-    match (mtime(&local_vault), mtime(&remote_vault)) {
-        (Some(lm), Some(rm)) => {
-            if rm > lm {
-                if let Some(dir) = local_vault.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                if std::fs::copy(&remote_vault, &local_vault).is_ok() {
-                    vault_synced = true;
-                }
-            } else if std::fs::copy(&local_vault, &remote_vault).is_ok() {
-                vault_synced = true;
-            }
-        }
-        (Some(_), None) => {
-            if std::fs::copy(&local_vault, &remote_vault).is_ok() {
-                vault_synced = true;
-            }
-        }
-        (None, Some(_)) => {
-            if let Some(dir) = local_vault.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if std::fs::copy(&remote_vault, &local_vault).is_ok() {
-                vault_synced = true;
-            }
-        }
-        (None, None) => {}
-    }
 
     Ok(SyncReport {
         merged_locations,
         merged_tasks,
         vault_synced,
+        vault_problem,
         peer_os,
     })
+}
+
+type VaultCopy = (Vec<u8>, crate::vault::VaultEnvelope);
+
+/// `None` when there is no file, an error when there is one that isn't a whole vault.
+fn read_copy(p: &Path) -> Result<Option<VaultCopy>, String> {
+    use base64::Engine;
+    let raw = match std::fs::read(p) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let env: crate::vault::VaultEnvelope = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    let len = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).map(|b| b.len()).unwrap_or(0);
+    if len(&env.nonce_b64) != 12 || len(&env.ciphertext_b64) < 16 || len(&env.salt_b64) == 0 {
+        return Err("incomplete".into());
+    }
+    Ok(Some((raw, env)))
+}
+
+/// Overwrites one copy of the vault with the other, keeping the one it replaces next to it.
+fn replace_copy(to: &Path, old: Option<&VaultCopy>, new: &VaultCopy) -> Result<(), String> {
+    if let Some((raw, _)) = old {
+        crate::fsutil::write_atomic(&to.with_extension("previous.ncvault"), raw).map_err(|e| e.to_string())?;
+    }
+    crate::fsutil::write_atomic(to, &new.0).map_err(|e| e.to_string())
+}
+
+const OTHER_VAULT: &str = "The sync folder holds a different password vault, so NeatCraft left both alone. Choose another folder, or move one of them away.";
+
+/// Brings the newer copy of the encrypted vault to the other side. A copy that is damaged or
+/// belongs to another vault never replaces a good one.
+fn sync_vault(local: &Path, shared: &Path) -> Result<bool, String> {
+    let l = read_copy(local).map_err(|e| format!("This device's vault file can't be read ({e}), so it was not synced."))?;
+    let s = match read_copy(shared) {
+        Ok(s) => s,
+        // Still arriving, or damaged. The next sync looks again.
+        Err(e) => return Err(format!("The vault in the sync folder is damaged or still downloading ({e}). Yours was not changed.")),
+    };
+    match (l, s) {
+        (None, None) => Ok(false),
+        (Some(l), None) => replace_copy(shared, None, &l).map(|_| true),
+        (None, Some(s)) => replace_copy(local, None, &s).map(|_| true),
+        (Some(l), Some(s)) => {
+            if l.0 == s.0 {
+                return Ok(true);
+            }
+            if l.1.salt_b64 != s.1.salt_b64 {
+                return Err(OTHER_VAULT.into());
+            }
+            // Vaults from 0.1.0 don't say when they were saved
+            let when = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            let shared_newer = if l.1.saved_ms > 0 && s.1.saved_ms > 0 { s.1.saved_ms > l.1.saved_ms } else { when(shared) > when(local) };
+            if shared_newer {
+                replace_copy(local, Some(&l), &s).map(|_| true)
+            } else {
+                replace_copy(shared, Some(&s), &l).map(|_| true)
+            }
+        }
+    }
+}
+
+/// Puts the vault that was just saved into the sync folder, unless another vault is there.
+pub fn publish_vault(local: &Path, shared: &Path) -> Result<(), String> {
+    let l = read_copy(local)?.ok_or("The vault file is missing.")?;
+    let s = read_copy(shared).ok().flatten();
+    if s.as_ref().is_some_and(|s| s.1.salt_b64 != l.1.salt_b64) {
+        return Err(OTHER_VAULT.into());
+    }
+    replace_copy(shared, s.as_ref(), &l)
 }
 
 #[cfg(test)]
@@ -312,5 +354,40 @@ mod tests {
     fn storm_mode_reads_settings_saved_under_the_old_name() {
         let s: Settings = serde_json::from_str(r#"{"weather_yall_mode":true}"#).unwrap();
         assert!(s.weather_storm_mode);
+    }
+
+    #[test]
+    fn vault_sync_never_swaps_in_a_damaged_or_foreign_vault() {
+        use crate::vault::{encrypt_vault, read_envelope, save_envelope, VaultData, VaultEnvelope};
+        let dir = std::env::temp_dir().join(format!("neatcraft-sync-{}", std::process::id()));
+        let (local, shared) = (dir.join("vault.ncvault"), dir.join("s").join(VAULT_SYNC_FILE));
+        let make = |salt: u8, ms: i64| VaultEnvelope { saved_ms: ms, ..encrypt_vault(&VaultData::default(), &[7; 32], &[salt; 32], false, false).unwrap() };
+        let saved = |p: &Path| read_envelope(p).unwrap().saved_ms;
+
+        assert_eq!(sync_vault(&local, &shared), Ok(false));
+        save_envelope(&local, &make(1, 100)).unwrap();
+        assert_eq!(sync_vault(&local, &shared), Ok(true));
+        assert_eq!(saved(&shared), 100);
+
+        // The date inside decides, although this older copy reached the folder last
+        save_envelope(&local, &make(1, 300)).unwrap();
+        save_envelope(&shared, &make(1, 200)).unwrap();
+        sync_vault(&local, &shared).unwrap();
+        assert_eq!((saved(&local), saved(&shared)), (300, 300));
+        assert_eq!(saved(&shared.with_extension("previous.ncvault")), 200);
+        save_envelope(&shared, &make(1, 400)).unwrap();
+        sync_vault(&local, &shared).unwrap();
+        assert_eq!(saved(&local), 400);
+        assert_eq!(saved(&local.with_extension("previous.ncvault")), 300);
+
+        for bad in ["", "{\"version\":1", "{\"version\":1,\"salt_b64\":\"AA==\",\"nonce_b64\":\"\",\"ciphertext_b64\":\"\",\"secret_key_hint\":\"\"}"] {
+            std::fs::write(&shared, bad).unwrap();
+            assert!(sync_vault(&local, &shared).is_err());
+            assert_eq!(saved(&local), 400);
+        }
+        save_envelope(&shared, &make(2, 900)).unwrap();
+        assert!(sync_vault(&local, &shared).is_err() && publish_vault(&local, &shared).is_err());
+        assert_eq!((saved(&local), saved(&shared)), (400, 900));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
