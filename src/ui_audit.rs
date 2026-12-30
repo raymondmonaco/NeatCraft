@@ -43,6 +43,7 @@ fn fill(app: &mut App, page: &str, how: &str) {
             }
             let v = app.view(tool);
             v.out = Some(out);
+            v.group = if page == "uninstaller" { 2 } else { 0 };
             v.phase = if how == "done" { crate::app::Phase::Done } else { crate::app::Phase::Results };
             v.clean = (how == "done").then(|| CleanOutput { bytes: 5_000_000_000, items: 42, errors: vec!["Couldn't remove one file.".into()], ..Default::default() });
         }

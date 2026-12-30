@@ -95,7 +95,12 @@ pub fn results_list(ui: &mut egui::Ui, v: &mut ToolView, _t: Tint) {
         let g = &mut out.groups[v.group];
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&g.name).size(18.0).strong());
+                // A long title gives way to the buttons
+                let room = (ui.available_width() - 360.0).max(80.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(room);
+                    ui.add(egui::Label::new(RichText::new(&g.name).size(18.0).strong()).truncate()).on_hover_text(&g.name);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::ComboBox::from_id_salt("sort")
                         .selected_text(match v.sort {

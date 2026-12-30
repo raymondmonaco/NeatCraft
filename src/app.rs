@@ -1318,7 +1318,9 @@ impl eframe::App for App {
                 if at.elapsed().as_secs_f32() < 4.0 {
                     egui::Area::new(egui::Id::new("toast")).anchor(Align2::CENTER_BOTTOM, vec2(110.0, -24.0)).show(ctx, |ui| {
                         egui::Frame::new().fill(bg2()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, card_border())).show(ui, |ui| {
-                            ui.label(msg);
+                            let said = ui.label(msg);
+                            // Screen readers read it out when it appears
+                            ui.ctx().accesskit_node_builder(said.id, |n| n.set_live(egui::accesskit::Live::Polite));
                         });
                     });
                 } else {
