@@ -300,7 +300,7 @@ fn find_display_for(displays: &[DisplayRect], x: i32, y: i32) -> usize {
 
 #[cfg(target_os = "macos")]
 fn run_osascript(script: &str) -> Result<String, String> {
-    let out = std::process::Command::new("osascript")
+    let out = crate::fsutil::command("osascript")
         .args(["-e", script])
         .output()
         .map_err(|e| format!("Failed to run osascript: {e}"))?;
@@ -413,7 +413,7 @@ Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -
 #[cfg(target_os = "linux")]
 pub fn list_open_windows(exceptions: &[String]) -> Result<Vec<OpenWindow>, String> {
     let out = crate::fsutil::run("wmctrl", &["-lGp"])
-        .ok_or_else(|| "Install wmctrl (sudo apt install wmctrl) for Linux window management.".to_string())?;
+        .ok_or_else(|| "Install wmctrl (sudo apt install wmctrl) to manage windows.".to_string())?;
     let mut res = Vec::new();
     for line in out.lines() {
         let p: Vec<&str> = line.split_whitespace().collect();

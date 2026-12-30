@@ -3,7 +3,7 @@ name = "neatcraft"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "NeatCraft - an all-in-one Mac care and system monitor app"
+description = "NeatCraft - an all-in-one computer care and system monitor app"
 
 [[bin]]
 name = "neatcraft"

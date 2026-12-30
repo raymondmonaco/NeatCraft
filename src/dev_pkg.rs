@@ -64,8 +64,10 @@ impl Default for DevPkgState {
     }
 }
 
+pub const BREW: &str = "Homebrew";
+
 fn find_brew() -> Option<String> {
-    for p in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "brew"] {
+    for p in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/home/linuxbrew/.linuxbrew/bin/brew", "brew"] {
         if p == "brew" || Path::new(p).exists() {
             if crate::fsutil::run(p, &["--version"]).is_some() {
                 return Some(p.to_string());
@@ -104,21 +106,7 @@ fn dir_size_limited(path: &Path, depth: usize) -> u64 {
 }
 
 fn scan_dev_caches() -> Vec<DevCacheItem> {
-    let candidates: [(&str, &str, &str); 13] = [
-        ("Xcode DerivedData", "Xcode", "Library/Developer/Xcode/DerivedData"),
-        ("Xcode iOS DeviceSupport", "Xcode", "Library/Developer/Xcode/iOS DeviceSupport"),
-        ("Xcode Archives", "Xcode", "Library/Developer/Xcode/Archives"),
-        ("SwiftPM Cache", "Swift", "Library/Caches/org.swift.swiftpm"),
-        ("Cargo Registry Cache", "Rust", ".cargo/registry/cache"),
-        ("Cargo Git Checkouts", "Rust", ".cargo/git/checkouts"),
-        ("npm Cache", "Node.js", ".npm/_cacache"),
-        ("pnpm Store", "Node.js", "Library/pnpm/store"),
-        ("Yarn Cache", "Node.js", "Library/Caches/Yarn"),
-        ("Python pip Cache", "Python", "Library/Caches/pip"),
-        ("Python uv Cache", "Python", ".cache/uv"),
-        ("CocoaPods Cache", "iOS / CocoaPods", "Library/Caches/CocoaPods"),
-        ("Gradle Caches", "Java / Android", ".gradle/caches"),
-    ];
+    let candidates = crate::platform::os().dev_caches();
     let mut out = Vec::new();
     for (label, eco, rel) in candidates {
         let p = crate::fsutil::hp(rel);
@@ -126,8 +114,8 @@ fn scan_dev_caches() -> Vec<DevCacheItem> {
             let sz = dir_size_limited(&p, 4);
             if sz > 1024 * 1024 {
                 out.push(DevCacheItem {
-                    label: label.into(),
-                    ecosystem: eco.into(),
+                    label: (*label).into(),
+                    ecosystem: (*eco).into(),
                     path: p,
                     size: sz,
                 });
@@ -197,7 +185,7 @@ pub fn spawn_scan(shared: SharedDev) {
             return;
         }
         g.scanning = true;
-        g.status = "Scanning dev environments, Homebrew, PKG receipts and app bundles…".into();
+        g.status = "Scanning developer caches and installed packages…".into();
     }
     std::thread::spawn(move || {
         let dev_caches = scan_dev_caches();
@@ -306,7 +294,7 @@ pub fn run_brew_upgrade_pkg(shared: SharedDev, brew_path: String, pkg: String, i
         } else {
             vec!["upgrade", &pkg]
         };
-        let ok = std::process::Command::new(&brew_path).args(&args).status().map(|s| s.success()).unwrap_or(false);
+        let ok = crate::fsutil::command(&brew_path).args(&args).status().map(|s| s.success()).unwrap_or(false);
         if let Ok(mut g) = shared.lock() {
             if ok {
                 if let Some(p) = g.brew_pkgs.iter_mut().find(|x| x.name == pkg) {

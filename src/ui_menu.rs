@@ -417,7 +417,7 @@ impl App {
                                 }
 
                                 divider(ui);
-                                let chip = if s.cpu_name.is_empty() { "MAC HARDWARE".to_string() } else { trim(&s.cpu_name, 26).to_uppercase() };
+                                let chip = if s.cpu_name.is_empty() { "HARDWARE".to_string() } else { trim(&s.cpu_name, 26).to_uppercase() };
                                 menu_section(ui, &chip);
                                 ui.horizontal(|ui| {
                                     left_label(ui, 82.0, RichText::new("Memory").size(12.0).color(p.text_dim));
@@ -472,8 +472,10 @@ impl App {
                         ]);
                         ui.add_space(6.0);
                         dot_kv_row(ui, COL_COBALT, "App Memory", &human_bytes(s.mem_app));
-                        dot_kv_row(ui, COL_SYS, "Wired Memory", &human_bytes(s.mem_wired));
-                        dot_kv_row(ui, COL_CORAL, "Compressed", &human_bytes(s.mem_compressed));
+                        if s.mem_wired + s.mem_compressed > 0 {
+                            dot_kv_row(ui, COL_SYS, "Wired Memory", &human_bytes(s.mem_wired));
+                            dot_kv_row(ui, COL_CORAL, "Compressed", &human_bytes(s.mem_compressed));
+                        }
                         dot_kv_row(ui, COL_USER, "Cached Files", &human_bytes(s.mem_cached));
                         kv_row(ui, "Memory Pressure", s.pressure_name(), None);
                         kv_row(ui, "Swap Used", &human_bytes(s.swap_used), None);
@@ -532,7 +534,7 @@ impl App {
                         }
                         ui.add_space(6.0);
                         if s.sensors.temps.is_empty() {
-                            ui.label(RichText::new("No hardware temperature sensors exposed on this Mac.").size(12.0).color(p.text_dim));
+                            ui.label(RichText::new(format!("No hardware temperature sensors exposed on this {}.", crate::platform::os().computer())).size(12.0).color(p.text_dim));
                         } else {
                             for (name, val) in s.sensors.temps.iter().take(6) {
                                 kv_row(ui, &trim(name, 26), &crate::tray::temp_text(*val, use_f), None);
@@ -542,9 +544,11 @@ impl App {
                         menu_section(ui, "BATTERY");
                         if s.battery.present {
                             kv_row(ui, "Charge", &format!("{:.0}% · {}", s.battery.percent, s.battery.status()), None);
-                            kv_row(ui, "Health", &format!("{:.0}% · {}", s.battery.health_pct, s.battery.condition()), None);
+                            if s.battery.design_mah > 0.0 {
+                                kv_row(ui, "Health", &format!("{:.0}% · {}", s.battery.health_pct, s.battery.condition()), None);
+                            }
                         } else {
-                            ui.label(RichText::new("Desktop Mac (AC power)").size(12.0).color(p.text_dim));
+                            ui.label(RichText::new(crate::platform::os().no_battery()).size(12.0).color(p.text_dim));
                         }
                     }
                 }
@@ -552,7 +556,7 @@ impl App {
 
         divider(ui);
         ui.horizontal(|ui| {
-            if action_button(ui, "Free Up RAM", true).clicked() {
+            if crate::platform::os().has_tool(ToolId::FreeRam) && action_button(ui, "Free Up RAM", true).clicked() {
                 do_free_ram = true;
             }
             if action_button(ui, "Smart Care", false).clicked() {

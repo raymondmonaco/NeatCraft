@@ -73,7 +73,7 @@ impl App {
                 self.p.stats.record(Cat::SpaceLens, c.items, removed.max(c.bytes));
                 self.dirty = true;
                 if failed.is_empty() {
-                    self.toast(format!("Moved {} items to the Trash · {}", c.items, human_bytes(removed.max(c.bytes))));
+                    self.toast(format!("Moved {} items to the {} · {}", c.items, crate::platform::os().trash(), human_bytes(removed.max(c.bytes))));
                 } else {
                     self.toast(format!("{} items couldn't be moved: {}", failed.len(), trim(&failed[0], 80)));
                 }
@@ -288,7 +288,7 @@ impl App {
                 let busy = self.lens.removing.is_some();
                 if busy {
                     ui.spinner();
-                } else if pill_button(ui, "Move to Trash", t).clicked() {
+                } else if pill_button(ui, &format!("Move to {}", crate::platform::os().trash()), t).clicked() {
                     if self.lens.selected.is_empty() {
                         self.toast("Select bubbles or rows first.");
                     } else {
@@ -325,7 +325,7 @@ impl App {
         hero_orb(ui.painter(), r.center(), 84.0, t, "screen", time * 0.6);
         centered_title(ui, "Screen Cleaning Mode", "Covers the screen and ignores clicks and typing for two minutes so you can wipe your display and keyboard.");
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("To finish early, hold ⌘ Command + Esc for half a second.").color(text_dim()));
+            ui.label(RichText::new(format!("To finish early, hold {} for half a second.", crate::platform::os().exit_keys())).color(text_dim()));
             if let Some(ts) = self.p.last_screen_clean {
                 ui.label(RichText::new(format!("Last cleaned {}", crate::ui_home::ago(ts))).size(12.0).color(text_faint()));
             }
@@ -340,7 +340,7 @@ impl App {
     pub fn screen_clean_overlay(&mut self, ctx: &egui::Context) {
         let Some(sc) = self.screen.as_mut() else { return };
         let elapsed = sc.start.elapsed().as_secs_f32();
-        let holding = ctx.input(|i| i.modifiers.command && i.key_down(egui::Key::Escape));
+        let holding = ctx.input(|i| crate::platform::os().exit_modifier(&i.modifiers) && i.key_down(egui::Key::Escape));
         if holding {
             if sc.held.is_none() {
                 sc.held = Some(Instant::now());
@@ -362,7 +362,7 @@ impl App {
             let secs = left.ceil() as u32;
             p.text(c, Align2::CENTER_CENTER, format!("{:02}:{:02}", secs / 60, secs % 60), FontId::proportional(54.0), with_alpha(Color32::WHITE, 230));
             p.text(c + vec2(0.0, 170.0), Align2::CENTER_CENTER, "Screen cleaning in progress · clicks and keys are ignored", FontId::proportional(16.0), with_alpha(Color32::WHITE, 150));
-            p.text(c + vec2(0.0, 196.0), Align2::CENTER_CENTER, "Hold ⌘ Command + Esc to finish early", FontId::proportional(13.0), with_alpha(Color32::WHITE, 100));
+            p.text(c + vec2(0.0, 196.0), Align2::CENTER_CENTER, format!("Hold {} to finish early", crate::platform::os().exit_keys()), FontId::proportional(13.0), with_alpha(Color32::WHITE, 100));
             if hold > 0.0 {
                 ring_gauge(p, c, 134.0, 3.0, (hold / SCREEN_EXIT_HOLD).min(1.0), good());
             }
@@ -427,8 +427,8 @@ impl App {
             let mut set_detected_sync: Option<String> = None;
             vpanel(ui, |ui| {
                 ui.set_width(w);
-                section_title(ui, "Cross-Device Sync (macOS · Windows · Linux)");
-                ui.label(RichText::new(format!("Running on {}. Syncs your theme, saved weather locations (up to 2,000), tasks, network rules, battery history, and AES-256-GCM encrypted Password Vault across Mac, Windows, and Linux.", crate::sync::current_os_label())).size(12.0).color(text_dim()));
+                section_title(ui, "Sync Between Your Computers");
+                ui.label(RichText::new("Keeps your theme, saved weather locations (up to 2,000), tasks, network rules, battery history and encrypted Password Vault the same on every computer that uses this folder.").size(12.0).color(text_dim()));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     let cur = if s.cross_sync_folder.is_empty() { "Not configured".into() } else { fsutil::display_path(std::path::Path::new(&s.cross_sync_folder)) };
@@ -473,7 +473,7 @@ impl App {
                     if ui.button("Import Profile JSON…").clicked() {
                         import_profile = true;
                     }
-                    ui.label(RichText::new("(Or drag & drop any .json profile or .app onto NeatCraft)").size(11.5).color(text_faint()));
+                    ui.label(RichText::new(crate::platform::os().drop_hint()).size(11.5).color(text_faint()));
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new("CLI / URL Scheme Automation: neatcraft --cmd snap:left | snap:max | capture:area | report   or   neatcraft://snap/left").size(11.5).color(text_dim()));
@@ -499,7 +499,7 @@ impl App {
                 ui.label(RichText::new("Choose what one click of Smart Care checks.").color(text_dim()));
                 ui.checkbox(&mut s.smart_care_cleanup, "Cleanup: system junk");
                 ui.checkbox(&mut s.smart_care_protection, "Protection: quick malware scan");
-                ui.checkbox(&mut s.smart_care_performance, "Performance: maintenance tasks and login items");
+                ui.checkbox(&mut s.smart_care_performance, "Performance: maintenance tasks and startup items");
                 ui.checkbox(&mut s.smart_care_applications, "Applications: app updates");
                 ui.checkbox(&mut s.smart_care_clutter, "Clutter: duplicate downloads and large files");
                 ui.horizontal(|ui| {
@@ -522,8 +522,10 @@ impl App {
             ui.add_space(10.0);
             vpanel(ui, |ui| {
                 ui.set_width(w);
-                section_title(ui, "Menu bar and monitor");
-                ui.checkbox(&mut s.menu_bar_enabled, "Show NeatCraft in the menu bar");
+                section_title(ui, &if crate::platform::os().has_bar() { format!("{} and monitor", crate::platform::os().bar_title()) } else { "Monitor".to_string() });
+                if crate::platform::os().has_bar() {
+                    ui.checkbox(&mut s.menu_bar_enabled, format!("Show NeatCraft in the {}", crate::platform::os().bar()));
+                }
                 ui.checkbox(&mut s.core_style_split, "Color performance and efficiency cores differently");
                 ui.horizontal(|ui| {
                     ui.label("Performance cores");
@@ -554,7 +556,7 @@ impl App {
                     if ui.button("Edit Rules…").clicked() {
                         open_rules = true;
                     }
-                    if ui.button("Customize Menu Bar…").clicked() {
+                    if crate::platform::os().has_bar() && ui.button(format!("Customize {}…", crate::platform::os().bar_title())).clicked() {
                         open_bar = true;
                     }
                 });
@@ -564,10 +566,10 @@ impl App {
             vpanel(ui, |ui| {
                 ui.set_width(w);
                 section_title(ui, "Your data");
-                ui.label(RichText::new(format!("Settings and activity are kept on this Mac in {}.", fsutil::display_path(&crate::state::Persisted::path()))).color(text_dim()));
+                ui.label(RichText::new(format!("Settings and activity are kept on this {} in {}.", crate::platform::os().computer(), fsutil::display_path(&crate::state::Persisted::path()))).color(text_dim()));
                 ui.label(RichText::new("NeatCraft asks the internet only for weather, your public IP address, app updates, and zero-knowledge k-anonymity password breach prefix checks.").color(text_dim()));
                 ui.horizontal(|ui| {
-                    if ui.button("Show in Finder").clicked() {
+                    if ui.button(crate::platform::os().reveal()).clicked() {
                         fsutil::reveal(&crate::state::Persisted::path());
                     }
                     if ui.button("Reset My Activity").clicked() {
@@ -626,7 +628,7 @@ impl App {
                     match crate::sync::sync_now(&mut self.p, std::path::Path::new(&dir)) {
                         Ok(rep) => {
                             self.dirty = true;
-                            self.toast(format!("Synced with {} ({} locations, {} tasks merged).", rep.peer_os.unwrap_or_else(|| "shared folder".into()), rep.merged_locations, rep.merged_tasks));
+                            self.toast(format!("Synced with {} ({} locations, {} tasks merged).", if rep.peer_os.is_some() { "your other computer" } else { "the shared folder" }, rep.merged_locations, rep.merged_tasks));
                         }
                         Err(e) => self.toast(e),
                     }
@@ -663,7 +665,7 @@ impl App {
             if export_profile {
                 match self.p.export_profile_json() {
                     Ok(json) => {
-                        let dst = fsutil::hp("Desktop/NeatCraft-Profile.json");
+                        let dst = crate::platform::desktop_dir().join("NeatCraft-Profile.json");
                         if std::fs::write(&dst, json).is_ok() {
                             self.toast(format!("Exported profile to {}", fsutil::display_path(&dst)));
                             fsutil::reveal(&dst);
@@ -673,13 +675,13 @@ impl App {
                 }
             }
             if import_profile {
-                let src = fsutil::hp("Desktop/NeatCraft-Profile.json");
+                let src = crate::platform::desktop_dir().join("NeatCraft-Profile.json");
                 match std::fs::read_to_string(&src) {
                     Ok(raw) => match self.p.import_profile_json(&raw) {
                         Ok(()) => {
                             crate::theme::set_accent(self.p.settings.theme_accent);
                             self.dirty = true;
-                            self.toast("Imported profile from Desktop/NeatCraft-Profile.json.");
+                            self.toast("Imported NeatCraft-Profile.json from your desktop.");
                         }
                         Err(e) => self.toast(e),
                     },

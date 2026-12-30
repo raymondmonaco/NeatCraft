@@ -170,7 +170,7 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for tab in MonTab::ALL {
+            for tab in MonTab::available() {
                 let active = self.mon_tab == tab;
                 let g = ui.painter().layout_no_wrap(tab.name().to_string(), FontId::proportional(13.0), text());
                 let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 28.0), Sense::click());
@@ -218,7 +218,7 @@ impl App {
             (MonTab::Cpu, "CPU".into(), format!("{:.0}%", s.cpu), format!("Load {:.2} · up {}", s.load[0], human_duration(s.uptime)), vals(&s.cpu_hist), 100.0, Color32::from_rgb(120, 200, 255)),
             (MonTab::Gpu, "GPU".into(), s.gpu.map(|g| format!("{g:.0}%")).unwrap_or("—".into()), s.gpu_name.clone(), vals(&s.gpu_hist), 100.0, Color32::from_rgb(255, 140, 170)),
             (MonTab::Memory, "Memory".into(), format!("{:.0}%", s.mem_pct()), format!("Pressure {} · swap {}", s.pressure_name(), human_bytes(s.swap_used)), vals(&s.mem_hist), 100.0, pressure_color(s.pressure_level)),
-            (MonTab::Disks, "Startup disk".into(), format!("{} free", human_bytes(disk.free)), format!("of {} · read {} · write {}", human_bytes(disk.total), human_rate(s.disk_read), human_rate(s.disk_write)), vals(&s.disk_read_hist), 0.0, Color32::from_rgb(200, 160, 255)),
+            (MonTab::Disks, crate::platform::os().startup_disk().into(), format!("{} free", human_bytes(disk.free)), format!("of {} · read {} · write {}", human_bytes(disk.total), human_rate(s.disk_read), human_rate(s.disk_write)), vals(&s.disk_read_hist), 0.0, Color32::from_rgb(200, 160, 255)),
             (MonTab::Network, "Network".into(), format!("↓ {}", human_rate(s.net_down)), format!("↑ {} · {}", human_rate(s.net_up), if s.net.online { "online" } else if s.net.checked { "offline" } else { "checking" }), vals(&s.down_hist), 0.0, Color32::from_rgb(255, 200, 110)),
             (MonTab::Sensors, "Hottest sensor".into(), s.hottest().map(|(_, c)| crate::tray::temp_text(c, use_f)).unwrap_or("—".into()), s.hottest().map(|(n, _)| n).unwrap_or_else(|| "No readings".into()), vals(&s.temp_hist), 0.0, Color32::from_rgb(255, 150, 110)),
             (MonTab::Battery, "Battery".into(), if s.battery.present { format!("{:.0}%", s.battery.percent) } else { "—".into() }, format!("{} · {}", s.battery.status(), s.battery.condition()), vec![], 0.0, good()),
@@ -336,7 +336,9 @@ impl App {
             info_row(ui, "Memory in use", if s.gpu_mem_used > 0 { format!("{} (allocated {})", human_bytes(s.gpu_mem_used), human_bytes(s.gpu_mem_alloc)) } else { "Not reported".into() });
             info_row(ui, "Temperature", s.sensors.gpu_temp.map(|c| crate::tray::temp_text(c, self.p.settings.weather_use_f)).unwrap_or("Not reported".into()));
             info_row(ui, "Frequency", "Not reported without administrator access");
-            ui.label(RichText::new("Graphics memory on Apple silicon is shared with the rest of the system.").size(12.0).color(text_faint()));
+            if let Some(note) = crate::platform::os().gpu_note() {
+                ui.label(RichText::new(note).size(12.0).color(text_faint()));
+            }
         });
     }
 
@@ -351,9 +353,9 @@ impl App {
             p.text(c + vec2(0.0, 22.0), Align2::CENTER_CENTER, format!("Pressure: {}", s.pressure_name()), FontId::proportional(13.0), pc);
             ui.vertical(|ui| {
                 chart_card(ui, w - 260.0, 150.0, "Memory used", &[(&vals(&s.mem_hist), pc, "Used")], 100.0, &|v| format!("{v:.0}%"));
-                ui.label(RichText::new("Pressure is macOS's own measure: green is fine, yellow means it's compressing memory, red means it's short. Add a rule for a % alert (one is set at 80%).").size(12.0).color(text_dim()));
+                ui.label(RichText::new(crate::platform::os().pressure_note()).size(12.0).color(text_dim()));
                 ui.horizontal(|ui| {
-                    if ui.button("Free Up RAM").clicked() {
+                    if crate::platform::os().has_tool(ToolId::FreeRam) && ui.button("Free Up RAM").clicked() {
                         self.page = Page::Tool(ToolId::FreeRam);
                     }
                 });
@@ -367,9 +369,12 @@ impl App {
                 info_row(ui, "Physical memory", human_bytes(s.mem_total));
                 info_row(ui, "Used", human_bytes(s.mem_used));
                 info_row(ui, "App memory", human_bytes(s.mem_app));
-                info_row(ui, "Wired", human_bytes(s.mem_wired));
-                info_row(ui, "Compressed", human_bytes(s.mem_compressed));
-                info_row(ui, "Cached files", human_bytes(s.mem_cached));
+                // only some systems break memory down this far
+                for (label, bytes) in [("Wired", s.mem_wired), ("Compressed", s.mem_compressed), ("Cached files", s.mem_cached)] {
+                    if bytes > 0 {
+                        info_row(ui, label, human_bytes(bytes));
+                    }
+                }
                 info_row(ui, "Free", human_bytes(s.mem_free));
                 info_row(ui, "Swap used", format!("{} of {}", human_bytes(s.swap_used), human_bytes(s.swap_total)));
             });
@@ -442,7 +447,7 @@ impl App {
                     });
                 }
                 _ => {
-                    ui.label(RichText::new("NVMe lifetime SMART totals display automatically when smartmontools is installed (brew install smartmontools).").size(11.5).color(text_faint()));
+                    ui.label(RichText::new(crate::platform::os().smart_totals_note()).size(11.5).color(text_faint()));
                 }
             }
         });
@@ -577,7 +582,7 @@ impl App {
                     ui.label(RichText::new(format!("{}: {v:.3} A", trim(n, 26))).size(12.0));
                 }
                 if r.voltages.is_empty() && r.currents.is_empty() && r.system_watts.is_none() {
-                    ui.label(RichText::new("Not reported by this Mac.").color(text_faint()));
+                    ui.label(RichText::new(format!("Not reported by this {}.", crate::platform::os().computer())).color(text_faint()));
                 }
             });
             ui.add_space(10.0);
@@ -585,7 +590,7 @@ impl App {
                 ui.set_width(col_w - 28.0);
                 section_title(ui, "Fans");
                 if r.fans.is_empty() {
-                    ui.label(RichText::new("This Mac has no fans, or they're off.").color(text_faint()));
+                    ui.label(RichText::new(if crate::platform::os() == crate::platform::Os::Mac { "This Mac has no fans, or they're off." } else { "No fan speeds reported." }).color(text_faint()));
                 }
                 for f in &r.fans {
                     ui.label(format!("{}: {:.0} rpm", f.name, f.rpm));
@@ -711,7 +716,7 @@ impl App {
                 ui.set_width(w - 270.0);
                 section_title(ui, "Battery");
                 if !b.present {
-                    ui.label(RichText::new("This Mac has no battery.").color(text_dim()));
+                    ui.label(RichText::new(format!("This {} has no battery.", crate::platform::os().computer())).color(text_dim()));
                     return;
                 }
                 ui.horizontal(|ui| {
@@ -719,14 +724,20 @@ impl App {
                     let cond = b.condition();
                     ui.label(RichText::new(cond).color(if cond == "Service Recommended" { warn() } else { text() }));
                 });
+                if b.design_mah > 0.0 {
                 info_row(ui, "Health", format!("{:.0}% of its original capacity", b.health_pct));
                 info_row(ui, "Capacity", format!("{:.0} mAh now · {:.0} mAh full · {:.0} mAh when new", b.current_mah, b.max_mah, b.design_mah));
                 info_row(ui, "Charge cycles", format!("{}", b.cycles));
+                }
                 if let Some(m) = b.minutes_left {
                     info_row(ui, if b.charging { "Until full" } else { "Time left" }, format!("{}h {:02}m", m / 60, m % 60));
                 }
-                info_row(ui, "Temperature", crate::tray::temp_text(b.temp_c, use_f));
-                info_row(ui, "Power", format!("{:.2} V · {:.2} A · {:.1} W", b.voltage, b.amps, b.watts));
+                if b.temp_c > 0.0 {
+                    info_row(ui, "Temperature", crate::tray::temp_text(b.temp_c, use_f));
+                }
+                if b.voltage > 0.0 {
+                    info_row(ui, "Power", format!("{:.2} V · {:.2} A · {:.1} W", b.voltage, b.amps, b.watts));
+                }
                 if let Some(a) = b.adapter_watts {
                     info_row(ui, "Power adapter", format!("{a:.0} W"));
                 }
@@ -1062,7 +1073,7 @@ impl App {
             ui.add_space(10.0);
             vpanel(ui, |ui| {
                 ui.set_width(w - 360.0);
-                section_title(ui, "Clock in the menu bar");
+                section_title(ui, &if crate::platform::os().has_bar() { format!("Clock here and in the {}", crate::platform::os().bar()) } else { "Clock".to_string() });
                 let s = &mut self.p.settings;
                 let mut ch = false;
                 ui.horizontal(|ui| {
@@ -1394,14 +1405,14 @@ impl App {
                     x -= 18.0;
                 }
             }
-            p.text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, "Live Menu Bar Preview", FontId::proportional(11.0), Color32::from_rgb(155, 162, 178));
+            p.text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, format!("Live {} Preview", crate::platform::os().bar_title()), FontId::proportional(11.0), Color32::from_rgb(155, 162, 178));
         }
         ui.add_space(10.0);
         let set = &mut self.p.settings;
         vpanel(ui, |ui| {
             ui.set_width(w - 28.0);
-            changed |= ui.checkbox(&mut set.menu_bar_enabled, "Show NeatCraft in the menu bar").changed();
-            changed |= ui.checkbox(&mut set.bar_combined, "Combined: one menu bar item showing everything").changed();
+            changed |= ui.checkbox(&mut set.menu_bar_enabled, format!("Show NeatCraft in the {}", crate::platform::os().bar())).changed();
+            changed |= ui.checkbox(&mut set.bar_combined, format!("Combined: one {} item showing everything", crate::platform::os().bar())).changed();
             ui.horizontal(|ui| {
                 ui.label("Style");
                 changed |= ui.radio_value(&mut set.bar_mode, BarMode::ValueOnly, "Value only").changed();
@@ -1409,7 +1420,7 @@ impl App {
                 changed |= ui.radio_value(&mut set.bar_mode, BarMode::Stacked, "Stacked label over value").changed();
                 changed |= ui.radio_value(&mut set.bar_mode, BarMode::Graph, "Live graphs").changed();
             });
-            ui.label(RichText::new("Live graphs render compact vertical labels, stacked CPU/Memory/Disk bars, and a mirrored upload/download network wave directly in the menu bar.").size(12.0).color(text_faint()));
+            ui.label(RichText::new(format!("Live graphs render compact vertical labels, stacked CPU/Memory/Disk bars, and a mirrored upload/download network wave directly in the {}.", crate::platform::os().bar())).size(12.0).color(text_faint()));
         });
         ui.add_space(8.0);
         let n = set.bar_entries.len();

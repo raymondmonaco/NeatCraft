@@ -94,8 +94,8 @@ impl Metric {
             Metric::MemoryPercent => "Memory used (%)",
             Metric::MemoryPressure => "Memory pressure (1 green, 2 yellow, 4 red)",
             Metric::SwapGb => "Swap used (GB)",
-            Metric::DiskFreePercent => "Startup disk free (%)",
-            Metric::DiskFreeGb => "Startup disk free (GB)",
+            Metric::DiskFreePercent => match crate::platform::os() { crate::platform::Os::Mac => "Startup disk free (%)", _ => "System drive free (%)" },
+            Metric::DiskFreeGb => match crate::platform::os() { crate::platform::Os::Mac => "Startup disk free (GB)", _ => "System drive free (GB)" },
             Metric::NetDownMbps => "Download speed (Mbit/s)",
             Metric::NetUpMbps => "Upload speed (Mbit/s)",
             Metric::InternetDown => "Internet connection dropped",
@@ -276,22 +276,22 @@ pub struct TaskItem {
 }
 
 pub fn default_shortcuts() -> Vec<ShortcutBinding> {
-    let b = |action: &str, label: &str, keys: &str| ShortcutBinding {
+    let b = |action: &str, label: &str| ShortcutBinding {
         action: action.into(),
         label: label.into(),
-        keys: keys.into(),
+        keys: crate::platform::os().shortcut(action).unwrap_or("").into(),
         enabled: true,
     };
     vec![
-        b("snap:left", "Snap Window Left Half", "⌃⌥←"),
-        b("snap:right", "Snap Window Right Half", "⌃⌥→"),
-        b("snap:max", "Maximize Window", "⌃⌥⏎"),
-        b("snap:center", "Center Window", "⌃⌥C"),
-        b("snap:next_display", "Send to Next Display", "⌃⌥⌘→"),
-        b("capture:area", "Capture Area", "⇧⌘2"),
-        b("capture:full", "Capture Full Screen", "⇧⌘1"),
-        b("capture:ocr", "Capture & OCR Text", "⇧⌘O"),
-        b("tasks:quick", "Quick Add Task", "⌥Space"),
+        b("snap:left", "Snap Window Left Half"),
+        b("snap:right", "Snap Window Right Half"),
+        b("snap:max", "Maximize Window"),
+        b("snap:center", "Center Window"),
+        b("snap:next_display", "Send to Next Display"),
+        b("capture:area", "Capture Area"),
+        b("capture:full", "Capture Full Screen"),
+        b("capture:ocr", "Capture & OCR Text"),
+        b("tasks:quick", "Quick Add Task"),
     ]
 }
 
@@ -466,6 +466,15 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Settings can come from another system, through a profile file or an older version.
+    pub fn fit_this_system(&mut self) {
+        for sc in &mut self.shortcuts {
+            sc.keys = crate::platform::os().localize_keys(&sc.action, &sc.keys);
+        }
+    }
+}
+
 pub fn default_rules() -> Vec<Rule> {
     let r = |id, metric, cmp, value, sustain_secs, cooldown_secs| Rule {
         id,
@@ -547,6 +556,7 @@ impl Persisted {
         let mut p: Persisted = raw
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        p.settings.fit_this_system();
         for n in &mut p.notices {
             if n.title == "Welcome to Spruce" || n.title == "Welcome to Neatly" {
                 n.title = "Welcome to NeatCraft".into();
@@ -601,7 +611,7 @@ impl Persisted {
             p.push(
                 NoticeKind::Update,
                 "New: Screen Cleaning Mode",
-                "Lock the keyboard and trackpad for two minutes and wipe your screen without accidental clicks.",
+                "Lock the keyboard and pointer for two minutes and wipe your screen without accidental clicks.",
                 Some("screen"),
             );
         }
@@ -676,6 +686,7 @@ impl Persisted {
         }
         let parsed: ProfileImport = serde_json::from_str(json).map_err(|e| format!("Invalid profile file: {e}"))?;
         self.settings = parsed.settings;
+        self.settings.fit_this_system();
         if !parsed.net_rules.is_empty() {
             self.net_rules = parsed.net_rules;
         }
