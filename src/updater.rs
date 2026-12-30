@@ -133,7 +133,7 @@ pub enum Phase {
 pub enum Relaunch {
     Exe(PathBuf),
     MacApp(PathBuf),
-    WindowsSetup { setup: PathBuf, exe: PathBuf },
+    WindowsSetup { setup: PathBuf, sha256: String, exe: PathBuf },
 }
 
 pub struct Shared {
@@ -408,6 +408,21 @@ fn download_to(asset: &Asset, dir: &Path, progress: &mut dyn FnMut(u64) -> bool)
 
 // ---------------------------------------------------------------- installing
 
+/// Installs a .deb as an administrator. The download sits where any program this person runs could
+/// swap it while the password prompt is open, so it's copied out of reach and checked again.
+const INSTALL_DEB: &str = r#"set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+cp -- "$1" "$d/neatcraft.deb"
+echo "$2  $d/neatcraft.deb" | sha256sum -c --quiet -
+dpkg -i "$d/neatcraft.deb""#;
+
+fn file_sha(p: &Path) -> Result<String, String> {
+    let mut f = fs::File::open(p).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn apply(install: &Install, file: &Path, version: &str, work: &Path) -> Result<Relaunch, String> {
     let s = |p: &Path| p.to_string_lossy().to_string();
     match install {
@@ -431,7 +446,7 @@ fn apply(install: &Install, file: &Path, version: &str, work: &Path) -> Result<R
             Ok(Relaunch::MacApp(app.clone()))
         }
         // Setup can't replace a running .exe, so it starts after NeatCraft closes
-        Install::WindowsSetup(exe) => Ok(Relaunch::WindowsSetup { setup: file.to_path_buf(), exe: exe.clone() }),
+        Install::WindowsSetup(exe) => Ok(Relaunch::WindowsSetup { setup: file.to_path_buf(), sha256: file_sha(file)?, exe: exe.clone() }),
         Install::WindowsPortable(exe) => {
             let out = work.join("unpacked");
             let _ = fs::remove_dir_all(&out);
@@ -445,7 +460,7 @@ fn apply(install: &Install, file: &Path, version: &str, work: &Path) -> Result<R
             Ok(Relaunch::Exe(exe.clone()))
         }
         Install::LinuxDeb(exe) => {
-            run_any("pkexec", &["dpkg", "-i", &s(file)])?;
+            run_any("pkexec", &["sh", "-c", INSTALL_DEB, "sh", &s(file), &file_sha(file)?])?;
             Ok(Relaunch::Exe(exe.clone()))
         }
         Install::LinuxAppImage(path) => {
@@ -520,13 +535,14 @@ impl Relaunch {
                 .arg(app)
                 .spawn(),
             // If the user says no to the Windows prompt, the current version simply opens again
-            Relaunch::WindowsSetup { setup, exe } => powershell(
+            Relaunch::WindowsSetup { setup, sha256, exe } => powershell(
                 "Wait-Process -Id $env:NC_PID -Timeout 60 -ErrorAction SilentlyContinue; \
-                 try { Start-Process -FilePath $env:NC_SETUP -ArgumentList '/S' -Verb RunAs -Wait } catch {}; \
+                 try { if ((Get-FileHash -LiteralPath $env:NC_SETUP -Algorithm SHA256).Hash -ne $env:NC_SHA) { throw 'changed' }; Start-Process -FilePath $env:NC_SETUP -ArgumentList '/S' -Verb RunAs -Wait } catch {}; \
                  Start-Process -FilePath $env:NC_EXE",
             )
             .env("NC_PID", pid)
             .env("NC_SETUP", setup)
+            .env("NC_SHA", sha256)
             .env("NC_EXE", exe)
             .spawn(),
         }

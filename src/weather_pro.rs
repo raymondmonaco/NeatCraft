@@ -533,7 +533,7 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-fn parse_nws_alerts(v: &Value) -> Vec<AlertItem> {
+pub fn parse_nws_alerts(v: &Value) -> Vec<AlertItem> {
     let mut out = Vec::new();
     for feat in v["features"].as_array().cloned().unwrap_or_default().into_iter().take(40) {
         let p = &feat["properties"];
@@ -654,9 +654,9 @@ fn fetch_nws_station_and_afd(lat: f64, lon: f64) -> (Option<StationObs>, Option<
     (station, afd)
 }
 
-fn parse_hex_rgb(hex: &str, code: &str) -> [u8; 3] {
+pub fn parse_hex_rgb(hex: &str, code: &str) -> [u8; 3] {
     let h = hex.trim_start_matches('#');
-    if h.len() == 6 {
+    if h.len() == 6 && h.is_ascii() {
         if let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&h[0..2], 16),
             u8::from_str_radix(&h[2..4], 16),
@@ -675,7 +675,7 @@ fn parse_hex_rgb(hex: &str, code: &str) -> [u8; 3] {
     }
 }
 
-fn parse_spc_geojson(day: u8, v: &Value) -> Vec<SpcOutlookArea> {
+pub fn parse_spc_geojson(day: u8, v: &Value) -> Vec<SpcOutlookArea> {
     let mut out = Vec::new();
     for feat in v["features"].as_array().cloned().unwrap_or_default() {
         let props = &feat["properties"];
