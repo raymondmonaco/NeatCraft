@@ -111,6 +111,7 @@ fn proc_table(ui: &mut egui::Ui, rows: &[ProcRow], value: impl Fn(&ProcRow) -> (
 /// A card with a title, a big value, a note and a history chart.
 fn tile(ui: &mut egui::Ui, w: f32, title: &str, value: &str, note: &str, hist: &[f32], max: f32, color: Color32) -> egui::Response {
     let (rect, resp) = hover_card(ui, vec2(w, 132.0));
+    let resp = named(resp, egui::WidgetType::Button, format!("{title}: {value}. {note}"));
     let p = ui.painter();
     p.text(rect.left_top() + vec2(14.0, 18.0), Align2::LEFT_CENTER, title, FontId::proportional(12.5), text_dim());
     p.text(rect.left_top() + vec2(14.0, 46.0), Align2::LEFT_CENTER, value, FontId::proportional(24.0), text());
@@ -130,9 +131,10 @@ fn chart_card(ui: &mut egui::Ui, w: f32, h: f32, title: &str, series: &[(&[f32],
     let mut x = rect.right() - 14.0;
     for (vals, col, name) in series.iter().rev() {
         let last = vals.last().copied().unwrap_or(0.0);
-        let g = p.layout_no_wrap(format!("{name} {}", unit(last)), FontId::proportional(12.0), *col);
+        let ink = readable(*col);
+        let g = p.layout_no_wrap(format!("{name} {}", unit(last)), FontId::proportional(12.0), ink);
         x -= g.size().x;
-        p.galley(pos2(x, rect.top() + 9.0), g, *col);
+        p.galley(pos2(x, rect.top() + 9.0), g, ink);
         x -= 14.0;
     }
     let chart = Rect::from_min_max(rect.left_top() + vec2(12.0, 34.0), rect.right_bottom() - vec2(12.0, 10.0));
@@ -142,7 +144,32 @@ fn chart_card(ui: &mut egui::Ui, w: f32, h: f32, title: &str, series: &[(&[f32],
     for (i, (vals, col, _)) in series.iter().enumerate() {
         neatcraft_spline(p, inner, vals, m, *col, i == 0, true);
     }
-    p.text(chart.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, unit(m), FontId::proportional(10.0), text_faint());
+    p.text(chart.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, unit(m), FontId::proportional(11.0), text_faint());
+}
+
+/// The moon as it looks from the northern half of the world. `phase` runs from 0 (new) to 1.
+fn moon(p: &egui::Painter, c: egui::Pos2, r: f32, phase: f32) {
+    let (lit, dark) = (Color32::from_rgb(235, 230, 205), Color32::from_rgb(58, 56, 80));
+    p.circle_filled(c, r, dark);
+    // Rows between the bright edge and the line where day ends
+    let waxing = phase < 0.5;
+    let end = (phase * std::f32::consts::TAU).cos();
+    let mut m = egui::Mesh::default();
+    let rows = 48;
+    for i in 0..=rows {
+        let y = -1.0 + 2.0 * i as f32 / rows as f32;
+        let half = (1.0 - y * y).max(0.0).sqrt();
+        let (from, to) = if waxing { (half * end, half) } else { (-half, -half * end) };
+        m.colored_vertex(c + vec2(from, y) * r, lit);
+        m.colored_vertex(c + vec2(to, y) * r, lit);
+        if i > 0 {
+            let n = i * 2;
+            m.add_triangle(n - 2, n - 1, n);
+            m.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    p.add(Shape::mesh(m));
+    p.circle_stroke(c, r, Stroke::new(1.0_f32, card_border()));
 }
 
 fn dots(ui: &mut egui::Ui, n: u8, color: Color32) {
@@ -171,24 +198,15 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for tab in MonTab::available() {
-                let active = self.mon_tab == tab;
-                let g = ui.painter().layout_no_wrap(tab.name().to_string(), FontId::proportional(13.0), text());
-                let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 28.0), Sense::click());
-                let fill = if active { accent() } else if resp.hovered() { subtle_hover() } else { card_bg() };
-                ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
-                if !active {
-                    ui.painter().rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0_f32, card_border()), StrokeKind::Inside);
-                }
-                ui.painter().galley(rect.center() - g.size() / 2.0, g, if active { Color32::WHITE } else { text_dim() });
-                if resp.clicked() {
+                if tab_pill(ui, tab.name(), self.mon_tab == tab).clicked() {
                     self.mon_tab = tab;
                 }
             }
         });
         ui.add_space(8.0);
         let s = self.snap.clone();
-        egui::ScrollArea::vertical().id_salt(("mon", self.mon_tab as u8)).auto_shrink([false, false]).show(ui, |ui| {
-            let w = ui.available_width() - 4.0;
+        egui::ScrollArea::vertical().id_salt(("mon", self.mon_tab as u8)).auto_shrink([false, false]).show_following(ui, |ui| {
+            let w = ui.available_width();
             match self.mon_tab {
                 MonTab::Overview => self.mon_overview(ui, &s, w),
                 MonTab::Cpu => self.mon_cpu(ui, &s, w),
@@ -199,9 +217,9 @@ impl App {
                 MonTab::Sensors => self.mon_sensors(ui, &s, w),
                 MonTab::Battery => self.mon_battery(ui, &s, w),
                 MonTab::Weather => self.mon_weather(ui, w),
-                MonTab::Astronomy => self.mon_sky(ui, w),
+                MonTab::Astronomy => self.mon_sky(ui),
                 MonTab::Time => self.mon_time(ui, w),
-                MonTab::Rules => self.mon_rules(ui, &s, w),
+                MonTab::Rules => self.mon_rules(ui, &s),
                 MonTab::MenuBar => self.mon_bar(ui, &s, w),
             }
         });
@@ -240,7 +258,7 @@ impl App {
             self.mon_tab = g;
         }
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Connection");
             let n = &s.net;
             ui.horizontal(|ui| {
@@ -284,7 +302,7 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w * 0.58 - 38.0);
+                fill_width(ui);
                 section_title(ui, "Using the most CPU");
                 proc_table(ui, &s.top_cpu, |r| (r.cpu / 100.0, format!("{:.1}%", r.cpu)), Color32::from_rgb(120, 200, 255), w * 0.58 - 38.0);
             });
@@ -326,7 +344,7 @@ impl App {
         chart_card(ui, w, 190.0, "GPU load", &[(&vals(&s.gpu_hist), Color32::from_rgb(255, 140, 170), "Load")], 100.0, &|v| format!("{v:.0}%"));
         ui.add_space(10.0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Graphics");
             info_row(ui, "Graphics", if s.gpu_name.is_empty() { "—".to_string() } else { s.gpu_name.clone() });
             if !s.gpu_cores.is_empty() {
@@ -350,7 +368,7 @@ impl App {
             let p = ui.painter();
             ring_gauge(p, c, 96.0, 14.0, s.mem_pct() / 100.0, pc);
             p.text(c - vec2(0.0, 10.0), Align2::CENTER_CENTER, format!("{:.0}%", s.mem_pct()), FontId::proportional(34.0), text());
-            p.text(c + vec2(0.0, 22.0), Align2::CENTER_CENTER, format!("Pressure: {}", s.pressure_name()), FontId::proportional(13.0), pc);
+            p.text(c + vec2(0.0, 22.0), Align2::CENTER_CENTER, format!("Pressure: {}", s.pressure_name()), FontId::proportional(13.0), readable(pc));
             ui.vertical(|ui| {
                 chart_card(ui, w - 260.0, 150.0, "Memory used", &[(&vals(&s.mem_hist), pc, "Used")], 100.0, &|v| format!("{v:.0}%"));
                 ui.label(RichText::new(crate::platform::os().pressure_note()).size(12.0).color(text_dim()));
@@ -380,7 +398,7 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w * 0.55 - 38.0);
+                fill_width(ui);
                 section_title(ui, "Using the most memory");
                 let total = s.mem_total.max(1) as f32;
                 proc_table(ui, &s.top_mem, |r| (r.mem as f32 / total * 4.0, human_bytes(r.mem)), pc, w * 0.55 - 38.0);
@@ -402,7 +420,7 @@ impl App {
         section_title(ui, "Volumes");
         for d in &s.disks {
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(if d.name.is_empty() { d.mount.clone() } else { d.name.clone() }).strong());
                     ui.label(RichText::new(format!("{} · {}{}", d.mount, d.fs, if d.removable { " · removable" } else { "" })).color(text_faint()));
@@ -417,7 +435,7 @@ impl App {
         }
         ui.add_space(6.0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             ui.horizontal(|ui| {
                 section_title(ui, "SSD Read / Write Totals");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -474,7 +492,7 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w * 0.5 - 38.0);
+                fill_width(ui);
                 section_title(ui, "Reading and writing the most");
                 let max = s.top_disk.iter().map(|r| r.disk_read + r.disk_write).max().unwrap_or(1).max(1) as f32;
                 proc_table(ui, &s.top_disk, |r| ((r.disk_read + r.disk_write) as f32 / max, format!("{}/s", human_bytes((r.disk_read + r.disk_write) / 2))), Color32::from_rgb(200, 160, 255), w * 0.5 - 38.0);
@@ -522,7 +540,7 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w * 0.5 - 38.0);
+                fill_width(ui);
                 section_title(ui, "Using the network the most");
                 if s.top_net.is_empty() {
                     ui.label(RichText::new("Collecting…").color(text_faint()));
@@ -546,7 +564,7 @@ impl App {
         ui.add_space(6.0);
         chart_card(ui, w, 150.0, "Hottest sensor", &[(&vals(&s.temp_hist), Color32::from_rgb(255, 150, 110), "")], 0.0, &|v| crate::tray::temp_text(v as f64, use_f));
         ui.add_space(10.0);
-        let col_w = (w - 20.0) / 3.0;
+        let col_w = (w - 20.0 - 4.0 * ui.spacing().item_spacing.x) / 3.0;
         ui.horizontal_top(|ui| {
             vpanel(ui, |ui| {
                 ui.set_width(col_w - 28.0);
@@ -554,7 +572,7 @@ impl App {
                 if r.temps.is_empty() {
                     ui.label(RichText::new("No temperature sensors answered.").color(text_faint()));
                 }
-                egui::ScrollArea::vertical().id_salt("temps").max_height(320.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("temps").max_height(320.0).show_following(ui, |ui| {
                     for (n, c) in &r.temps {
                         ui.horizontal(|ui| {
                             left_label(ui, col_w - 110.0, RichText::new(trim(n, 30)).size(12.0));
@@ -587,7 +605,7 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(col_w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Fans");
                 if r.fans.is_empty() {
                     ui.label(RichText::new(if crate::platform::os() == crate::platform::Os::Mac { "This Mac has no fans, or they're off." } else { "No fan speeds reported." }).color(text_faint()));
@@ -610,7 +628,7 @@ impl App {
         let use_f = self.p.settings.weather_use_f;
         let mut changed = false;
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Fan profiles");
             ui.label(RichText::new("Plan how fast the fans should run at each temperature. NeatCraft shows what a profile would ask for right now; it doesn't change your fans.").size(12.0).color(text_dim()));
             let set = &mut self.p.settings;
@@ -621,7 +639,7 @@ impl App {
                         changed = true;
                     }
                 }
-                if ui.small_button("+ New").clicked() {
+                if ui.button("+ New").clicked() {
                     set.fan_profiles.push(FanProfile { name: format!("Profile {}", set.fan_profiles.len() + 1), points: vec![(40.0, 0.0), (70.0, 50.0), (90.0, 100.0)], boost_on_battery: false });
                     set.active_fan_profile = set.fan_profiles.len() - 1;
                     changed = true;
@@ -638,15 +656,15 @@ impl App {
                     ui.set_width(300.0);
                     ui.horizontal(|ui| {
                         ui.label("Name");
-                        changed |= ui.text_edit_singleline(&mut prof.name).changed();
+                        changed |= ui.add(field(&mut prof.name, "").named("Profile name").desired_width(180.0)).changed();
                     });
                     let mut del: Option<usize> = None;
                     for (i, pt) in prof.points.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            changed |= ui.add(egui::DragValue::new(&mut pt.0).range(20.0..=110.0).suffix(" °C")).changed();
+                            changed |= ui.add(egui::DragValue::new(&mut pt.0).range(20.0..=110.0).suffix(" °C")).called("Temperature").changed();
                             ui.label("→");
-                            changed |= ui.add(egui::DragValue::new(&mut pt.1).range(0.0..=100.0).suffix(" %")).changed();
-                            if ui.small_button("✕").clicked() {
+                            changed |= ui.add(egui::DragValue::new(&mut pt.1).range(0.0..=100.0).suffix(" %")).called("Fan speed").changed();
+                            if named(ui.button("✕").on_hover_text("Remove"), egui::WidgetType::Button, "Remove this point").clicked() {
                                 del = Some(i);
                             }
                         });
@@ -655,7 +673,7 @@ impl App {
                         prof.points.remove(d);
                         changed = true;
                     }
-                    if ui.small_button("+ Point").clicked() {
+                    if ui.button("+ Point").clicked() {
                         let last = prof.points.last().copied().unwrap_or((50.0, 30.0));
                         prof.points.push(((last.0 + 10.0).min(110.0), (last.1 + 20.0).min(100.0)));
                         changed = true;
@@ -676,7 +694,7 @@ impl App {
                 for k in [40.0, 60.0, 80.0, 100.0] {
                     let a = map(k, 0.0);
                     p.line_segment([a, pos2(a.x, rect.top())], Stroke::new(1.0_f32, grid_line()));
-                    p.text(a + vec2(2.0, -12.0), Align2::LEFT_CENTER, crate::tray::temp_text(k as f64, use_f), FontId::proportional(10.0), text_faint());
+                    p.text(a + vec2(2.0, -12.0), Align2::LEFT_CENTER, crate::tray::temp_text(k as f64, use_f), FontId::proportional(11.0), text_faint());
                 }
                 let mut pts = vec![map(20.0, prof.points.first().map(|x| x.1).unwrap_or(0.0))];
                 pts.extend(prof.points.iter().map(|(t, f)| map(*t, *f)));
@@ -690,7 +708,7 @@ impl App {
                     p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.5_f32, with_alpha(Color32::from_rgb(255, 150, 110), 180)));
                 }
             });
-            if n > 1 && ui.small_button("Delete this profile").clicked() {
+            if n > 1 && ui.button("Delete this profile").clicked() {
                 set.fan_profiles.remove(ai);
                 set.active_fan_profile = 0;
                 changed = true;
@@ -713,7 +731,7 @@ impl App {
             p.text(c - vec2(0.0, 8.0), Align2::CENTER_CENTER, if b.present { format!("{:.0}%", b.percent) } else { "—".into() }, FontId::proportional(36.0), text());
             p.text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, b.status(), FontId::proportional(13.0), text_dim());
             vpanel(ui, |ui| {
-                ui.set_width(w - 270.0);
+                fill_width(ui);
                 section_title(ui, "Battery");
                 if !b.present {
                     ui.label(RichText::new(format!("This {} has no battery.", crate::platform::os().computer())).color(text_dim()));
@@ -778,16 +796,16 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w * 0.44 - 38.0);
+                fill_width(ui);
                 section_title(ui, "Charge Threshold & Low-Battery Alerts");
                 let mut changed = false;
                 ui.horizontal(|ui| {
                     changed |= ui.checkbox(&mut self.p.settings.battery_charge_limit_alert, "Unplug reminder at").changed();
-                    changed |= ui.add(egui::DragValue::new(&mut self.p.settings.battery_charge_limit_pct).range(50..=95).suffix("%")).changed();
+                    changed |= ui.add(egui::DragValue::new(&mut self.p.settings.battery_charge_limit_pct).range(50..=95).suffix("%")).called("Unplug reminder level").changed();
                 });
                 ui.horizontal(|ui| {
                     changed |= ui.checkbox(&mut self.p.settings.battery_low_alert, "Low battery alert below").changed();
-                    changed |= ui.add(egui::DragValue::new(&mut self.p.settings.battery_low_pct).range(5..=40).suffix("%")).changed();
+                    changed |= ui.add(egui::DragValue::new(&mut self.p.settings.battery_low_pct).range(5..=40).suffix("%")).called("Low battery level").changed();
                 });
                 ui.label(RichText::new("Helps preserve long-term lithium battery health by alerting you at your ideal charge range.").size(11.5).color(text_faint()));
                 if changed {
@@ -797,7 +815,7 @@ impl App {
         });
         ui.add_space(10.0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Bluetooth devices");
             if s.bt.is_empty() {
                 ui.label(RichText::new("No connected Bluetooth devices report a battery level.").color(text_faint()));
@@ -823,7 +841,7 @@ impl App {
         let q = if for_clock { &mut self.clock_query } else { &mut self.place_query };
         let mut go = false;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(q).hint_text(if for_clock { "Add a city…" } else { "Search for a place…" }).desired_width(240.0));
+            let r = ui.add(field(q, if for_clock { "Add a city…" } else { "Search for a place…" }).desired_width(240.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 go = true;
             }
@@ -909,7 +927,7 @@ impl App {
             }
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w - 360.0);
+                fill_width(ui);
                 section_title(ui, "Right now");
                 let wind = if use_f { format!("{:.0} mph", cur.wind * 0.621) } else { format!("{:.0} km/h", cur.wind) };
                 egui::Grid::new("wx").num_columns(4).spacing([24.0, 6.0]).show(ui, |ui| {
@@ -936,7 +954,7 @@ impl App {
         section_title(ui, "Next 24 hours");
         let now_key = Local::now().format("%Y-%m-%dT%H").to_string();
         let start = d.hours.iter().position(|h| h.time.starts_with(&now_key)).unwrap_or(0);
-        egui::ScrollArea::horizontal().id_salt("hours").show(ui, |ui| {
+        egui::ScrollArea::horizontal().id_salt("hours").show_following(ui, |ui| {
             ui.horizontal(|ui| {
                 for h in d.hours.iter().skip(start).take(24) {
                     let (rect, _) = ui.allocate_exact_size(vec2(66.0, 128.0), Sense::hover());
@@ -947,7 +965,7 @@ impl App {
                     p.text(rect.center_top() + vec2(0.0, 14.0), Align2::CENTER_CENTER, label, FontId::proportional(11.5), text_dim());
                     weather_icon(p, weather::icon(h.code, h.is_day), rect.center_top() + vec2(0.0, 48.0), 40.0);
                     p.text(rect.center_top() + vec2(0.0, 84.0), Align2::CENTER_CENTER, weather::fmt_temp(h.temp, use_f), FontId::proportional(15.0), text());
-                    p.text(rect.center_top() + vec2(0.0, 106.0), Align2::CENTER_CENTER, format!("{:.0}%", h.rain), FontId::proportional(11.0), Color32::from_rgb(120, 180, 255));
+                    p.text(rect.center_top() + vec2(0.0, 106.0), Align2::CENTER_CENTER, format!("{:.0}%", h.rain), FontId::proportional(11.0), readable(Color32::from_rgb(120, 180, 255)));
                 }
             });
         });
@@ -961,7 +979,7 @@ impl App {
                 left_label(ui, 100.0, name);
                 let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
                 weather_icon(ui.painter(), weather::icon(day.code, true), r.center(), 26.0);
-                left_label(ui, 46.0, RichText::new(format!("{:.0}%", day.rain)).color(Color32::from_rgb(120, 180, 255)));
+                left_label(ui, 46.0, RichText::new(format!("{:.0}%", day.rain)).color(readable_on(Color32::from_rgb(120, 180, 255), bg())));
                 left_label(ui, 40.0, RichText::new(weather::fmt_temp(day.min, use_f)).color(text_dim()));
                 let (r, _) = ui.allocate_exact_size(vec2((w - 520.0).max(120.0), 30.0), Sense::hover());
                 let bar = Rect::from_center_size(r.center(), vec2(r.width(), 6.0));
@@ -971,12 +989,12 @@ impl App {
                 let b = bar.left() + bar.width() * ((day.max - lo) / span) as f32;
                 ui.painter().rect_filled(Rect::from_min_max(pos2(a, bar.top()), pos2(b.max(a + 4.0), bar.bottom())), CornerRadius::same(3), Color32::from_rgb(255, 190, 110));
                 left_label(ui, 40.0, weather::fmt_temp(day.max, use_f));
-                ui.label(RichText::new(format!("UV {:.0} · wind {:.0} km/h", day.uv, day.wind)).size(11.5).color(text_faint()));
+                ui.label(RichText::new(format!("UV {:.0} · wind {}", day.uv, weather::fmt_wind(day.wind, use_f))).size(11.5).color(text_faint()));
             });
         }
     }
 
-    fn mon_sky(&mut self, ui: &mut egui::Ui, w: f32) {
+    fn mon_sky(&mut self, ui: &mut egui::Ui) {
         let data: Option<Weather> = self.weather.lock().ok().and_then(|g| g.data.clone());
         let now = now_secs();
         let (phase, illum) = weather::moon_phase(now);
@@ -986,19 +1004,12 @@ impl App {
             p.rect_filled(rect, CornerRadius::same(16), card_bg());
             let c = rect.center() - vec2(0.0, 18.0);
             let r = 50.0;
-            p.circle_filled(c, r, Color32::from_rgb(40, 38, 60));
-            // lit part: approximate with an offset dark disc
-            let k = (phase * 2.0 - 1.0) as f32; // -1..1
-            p.circle_filled(c, r, Color32::from_rgb(235, 230, 205));
-            if illum < 0.98 {
-                let off = if phase < 0.5 { -1.0 } else { 1.0 } * (illum as f32 * 2.0) * r;
-                p.circle_filled(c + vec2(off, 0.0), r * (1.0 - 0.02 * k.abs()), Color32::from_rgb(40, 38, 60));
-            }
+            moon(p, c, r, phase as f32);
             p.text(rect.center_bottom() - vec2(0.0, 40.0), Align2::CENTER_CENTER, weather::moon_name(phase), FontId::proportional(15.0), text());
             p.text(rect.center_bottom() - vec2(0.0, 20.0), Align2::CENTER_CENTER, format!("{:.0}% lit", illum * 100.0), FontId::proportional(12.0), text_dim());
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w - 260.0);
+                fill_width(ui);
                 section_title(ui, "Tonight's sky");
                 ui.label(RichText::new("Seeing is how steady the air is (sharp stars and planets). Transparency is how clear it is (faint galaxies). Both run from 1 to 5.").size(12.0).color(text_dim()));
                 if let Some(d) = &data {
@@ -1022,7 +1033,7 @@ impl App {
         let now_key = Local::now().format("%Y-%m-%dT%H").to_string();
         let start = d.hours.iter().position(|h| h.time.starts_with(&now_key)).unwrap_or(0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Hour by hour (night hours)");
             egui::Grid::new("sky").num_columns(6).spacing([22.0, 6.0]).striped(true).show(ui, |ui| {
                 for h in ["Time", "Cloud cover", "Seeing", "Transparency", "Overall", ""] {
@@ -1072,7 +1083,7 @@ impl App {
             p.text(rect.left_top() + vec2(18.0, 130.0), Align2::LEFT_CENTER, format!("Week {} · day {} of the year", now.iso_week().week(), now.ordinal()), FontId::proportional(11.5), text_faint());
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w - 360.0);
+                fill_width(ui);
                 section_title(ui, &if crate::platform::os().has_bar() { format!("Clock here and in the {}", crate::platform::os().bar()) } else { "Clock".to_string() });
                 let s = &mut self.p.settings;
                 let mut ch = false;
@@ -1082,8 +1093,7 @@ impl App {
                     ch |= ui.checkbox(&mut s.clock_show_date, "Date").changed();
                 });
                 if let Some((when, hours)) = monitor::upcoming_dst_change(now_secs()) {
-                    ui.label(RichText::new(format!("Clocks go {} {} hour on {}.", if hours > 0.0 { "forward" } else { "back" }, hours.abs(), fmt_time(when, None, true).replace(':', "h"))).color(warn()));
-                    let _ = when;
+                    ui.label(RichText::new(format!("Clocks go {} {} hour on {}.", if hours > 0.0 { "forward" } else { "back" }, hours.abs(), Local.timestamp_opt(when, 0).single().map(|d| d.format("%A, %B %-d").to_string()).unwrap_or_default())).color(warn()));
                 } else {
                     ui.label(RichText::new("No daylight saving change in the next 7 days.").color(text_faint()));
                 }
@@ -1133,7 +1143,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     let txt = if e.time.is_empty() { trim(&e.title, 18) } else { format!("{} {}", e.time, trim(&e.title, 14)) };
                                     ui.label(RichText::new(txt).size(11.5));
-                                    if ui.small_button("✕").on_hover_text("Delete").clicked() {
+                                    if icon_button(ui, "✕", &format!("Delete {}", e.title)).clicked() {
                                         del = Some(e.id);
                                     }
                                 });
@@ -1149,9 +1159,9 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label("New event");
-            ui.add(egui::TextEdit::singleline(&mut self.new_event.0).desired_width(96.0).hint_text("YYYY-MM-DD"));
-            ui.add(egui::TextEdit::singleline(&mut self.new_event.1).desired_width(60.0).hint_text("HH:MM"));
-            ui.add(egui::TextEdit::singleline(&mut self.new_event.2).desired_width(220.0).hint_text("What's happening"));
+            ui.add(field(&mut self.new_event.0, "YYYY-MM-DD").desired_width(96.0));
+            ui.add(field(&mut self.new_event.1, "HH:MM").desired_width(60.0));
+            ui.add(field(&mut self.new_event.2, "What's happening").desired_width(220.0));
             if ui.button("Add").clicked() {
                 let ok_date = NaiveDate::parse_from_str(self.new_event.0.trim(), "%Y-%m-%d").is_ok();
                 let tm = self.new_event.1.trim().to_string();
@@ -1177,9 +1187,9 @@ impl App {
             let tz: Option<chrono_tz::Tz> = wc.tz.parse().ok();
             let local = tz.map(|z| now.with_timezone(&z));
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::TextEdit::singleline(&mut wc.name).desired_width(150.0)).changed() {
+                    if ui.add(field(&mut wc.name, "").named("Clock name").desired_width(150.0)).changed() {
                         self.dirty = true;
                     }
                     if let Some(l) = local {
@@ -1192,7 +1202,7 @@ impl App {
                         } else {
                             ""
                         };
-                        ui.label(RichText::new(format!("{}{:+} h{} · {}", if diff == 0.0 { "same time" } else { "" }, diff, day, wc.tz)).color(text_dim()));
+                        ui.label(RichText::new(format!("{}{} · {}", if diff == 0.0 { "same time".to_string() } else { format!("{diff:+} h") }, day, wc.tz)).color(text_dim()));
                         let _ = l.hour();
                     } else {
                         ui.label(RichText::new(format!("Unknown time zone {}", wc.tz)).color(warn()));
@@ -1202,16 +1212,14 @@ impl App {
                             ui.label(RichText::new(format!("☀ {} – {}", fmt_time(rise, tz, h24), fmt_time(set, tz, h24))).color(text_dim()));
                         }
                     }
-                    let (ph, _) = weather::moon_phase(now_secs());
-                    ui.label(RichText::new(weather::moon_name(ph)).size(11.5).color(text_faint()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("✕").clicked() {
+                        if named(ui.button("✕").on_hover_text("Remove"), egui::WidgetType::Button, format!("Remove {}", wc.name)).clicked() {
                             remove = Some(i);
                         }
-                        if i + 1 < n && ui.small_button("↓").clicked() {
+                        if i + 1 < n && named(ui.button("↓").on_hover_text("Move down"), egui::WidgetType::Button, format!("Move {} down", wc.name)).clicked() {
                             moved = Some((i, false));
                         }
-                        if i > 0 && ui.small_button("↑").clicked() {
+                        if i > 0 && named(ui.button("↑").on_hover_text("Move up"), egui::WidgetType::Button, format!("Move {} up", wc.name)).clicked() {
                             moved = Some((i, true));
                         }
                     });
@@ -1233,7 +1241,7 @@ impl App {
 
     // ------------------------------------------------------------ rules
 
-    fn mon_rules(&mut self, ui: &mut egui::Ui, s: &Snapshot, w: f32) {
+    fn mon_rules(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
         ui.label(RichText::new("NeatCraft checks these every second and sends a notification when one is met. Sustain is how long it must hold; cooldown is the shortest gap between two alerts.").color(text_dim()));
         ui.add_space(6.0);
         let input = self.monitor.rules_in.lock().map(|g| g.clone()).unwrap_or_default();
@@ -1243,23 +1251,25 @@ impl App {
         let mut changed = false;
         for r in self.p.settings.rules.iter_mut() {
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut r.enabled, "").changed();
+                    let on = ui.checkbox(&mut r.enabled, "");
+                    name_field(&on, &format!("Rule on: {}", r.metric.label()));
+                    changed |= on.changed();
                     egui::ComboBox::from_id_salt(("metric", r.id)).width(250.0).selected_text(r.metric.label()).show_ui(ui, |ui| {
                         for m in Metric::ALL {
                             changed |= ui.selectable_value(&mut r.metric, m, m.label()).changed();
                         }
-                    });
+                    }).response.called("What to watch");
                     if r.metric == Metric::DailyWeatherReport {
                         ui.label("at");
-                        changed |= ui.add(egui::DragValue::new(&mut r.value).range(0.0..=23.0).speed(0.1).custom_formatter(|v, _| format!("{:02}:00", v as u32))).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut r.value).range(0.0..=23.0).speed(0.1).custom_formatter(|v, _| format!("{:02}:00", v as u32))).called("Hour of the report").changed();
                     } else if !r.metric.is_event() {
                         egui::ComboBox::from_id_salt(("cmp", r.id)).width(80.0).selected_text(if r.cmp == Cmp::Above { "above" } else { "below" }).show_ui(ui, |ui| {
                             changed |= ui.selectable_value(&mut r.cmp, Cmp::Above, "above").changed();
                             changed |= ui.selectable_value(&mut r.cmp, Cmp::Below, "below").changed();
-                        });
-                        changed |= ui.add(egui::DragValue::new(&mut r.value).speed(0.5)).changed();
+                        }).response.called("Above or below");
+                        changed |= ui.add(egui::DragValue::new(&mut r.value).speed(0.5)).called("Alert level").changed();
                     }
                     if let Some(v) = monitor::metric_value(r.metric, s, &input) {
                         if !r.metric.is_event() && r.metric != Metric::DailyWeatherReport {
@@ -1267,11 +1277,11 @@ impl App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Delete").clicked() {
+                        if ui.button("Delete").clicked() {
                             del = Some(r.id);
                         }
                         if r.snooze_until > now {
-                            if ui.small_button("Unsnooze").clicked() {
+                            if ui.button("Unsnooze").clicked() {
                                 r.snooze_until = 0;
                                 changed = true;
                             }
@@ -1298,10 +1308,10 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(28.0);
                     ui.label(RichText::new("Sustain").color(text_dim()));
-                    changed |= ui.add(egui::DragValue::new(&mut r.sustain_secs).range(0..=86400).suffix(" s")).changed();
+                    changed |= ui.add(egui::DragValue::new(&mut r.sustain_secs).range(0..=86400).suffix(" s")).called("Sustain in seconds").changed();
                     ui.label(RichText::new("Cooldown").color(text_dim()));
                     let mut mins = r.cooldown_secs / 60;
-                    if ui.add(egui::DragValue::new(&mut mins).range(1..=10080).suffix(" min")).changed() {
+                    if ui.add(egui::DragValue::new(&mut mins).range(1..=10080).suffix(" min")).called("Cooldown in minutes").changed() {
                         r.cooldown_secs = mins * 60;
                         changed = true;
                     }
@@ -1323,7 +1333,7 @@ impl App {
                 for (k, m) in Metric::ALL.iter().enumerate() {
                     ui.selectable_value(&mut self.new_rule_metric, k, m.label());
                 }
-            });
+            }).response.called("New rule");
             if ui.button("Add Rule").clicked() {
                 let m = Metric::ALL[i];
                 let (cmp, value) = match m {
@@ -1410,7 +1420,7 @@ impl App {
         ui.add_space(10.0);
         let set = &mut self.p.settings;
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             changed |= ui.checkbox(&mut set.menu_bar_enabled, format!("Show NeatCraft in the {}", crate::platform::os().bar())).changed();
             changed |= ui.checkbox(&mut set.bar_combined, format!("Combined: one {} item showing everything", crate::platform::os().bar())).changed();
             ui.horizontal(|ui| {
@@ -1432,17 +1442,19 @@ impl App {
             };
             let e = &mut set.bar_entries[i];
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut e.enabled, "").changed();
+                    let on = ui.checkbox(&mut e.enabled, "");
+                    name_field(&on, &format!("Show {}", e.item.label()));
+                    changed |= on.changed();
                     left_label(ui, 110.0, RichText::new(e.item.label()).strong());
-                    changed |= ui.color_edit_button_srgb(&mut e.color).changed();
-                    ui.label(RichText::new(preview).monospace().color(rgb(e.color)));
+                    changed |= ui.color_edit_button_srgb(&mut e.color).called(&format!("{} color", e.item.label())).changed();
+                    ui.label(RichText::new(preview).monospace().color(readable(rgb(e.color))));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if i + 1 < n && ui.small_button("↓").clicked() {
+                        if i + 1 < n && named(ui.button("↓").on_hover_text("Move down"), egui::WidgetType::Button, format!("Move {} down", e.item.label())).clicked() {
                             mv = Some((i, i + 1));
                         }
-                        if i > 0 && ui.small_button("↑").clicked() {
+                        if i > 0 && named(ui.button("↑").on_hover_text("Move up"), egui::WidgetType::Button, format!("Move {} up", e.item.label())).clicked() {
                             mv = Some((i, i - 1));
                         }
                     });

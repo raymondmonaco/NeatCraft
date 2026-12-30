@@ -299,18 +299,34 @@ fn layer_row(ui: &mut egui::Ui, name: &str, color: Color32, on: bool, open: bool
     }
     p.rect_filled(Rect::from_min_size(r.left_top() + vec2(4.0, 8.0), vec2(3.0, 20.0)), CornerRadius::same(2), if on { color } else { track_bg() });
     p.text(pos2(r.left() + 15.0, r.center().y - 7.0), Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), if on { text() } else { text_dim() });
-    p.text(pos2(r.left() + 15.0, r.center().y + 8.0), Align2::LEFT_CENTER, status, egui::FontId::proportional(10.5), text_dim());
+    // Stops short of the arrow and the switch
+    let room = Rect::from_min_max(r.min, pos2(r.right() - if on { 62.0 } else { 40.0 }, r.bottom()));
+    let line = p.layout_job(egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping::truncate_at_width(room.width() - 15.0),
+        ..egui::text::LayoutJob::simple_singleline(status.into(), egui::FontId::proportional(11.0), text_dim())
+    });
+    let cut = line.elided;
+    p.galley(pos2(r.left() + 15.0, r.center().y + 8.0 - line.size().y / 2.0), line, text_dim());
     let sw = Rect::from_center_size(pos2(r.right() - 20.0, r.center().y), vec2(28.0, 16.0));
-    p.rect_filled(sw, CornerRadius::same(8), if on { accent() } else { track_bg() });
+    p.rect_filled(sw, CornerRadius::same(8), if on { accent_fill() } else { pal().control_border });
     let knob = pos2(if on { sw.right() - 8.0 } else { sw.left() + 8.0 }, sw.center().y);
     p.circle_filled(knob, 6.0, Color32::WHITE);
+    let mut options = false;
     if on {
+        // Its own control, so the keyboard can reach a layer's options too
         let c = pos2(r.right() - 48.0, r.center().y);
+        let b = ui.interact(Rect::from_center_size(c, vec2(24.0, 30.0)), ui.id().with(("layer_options", name)), Sense::click());
+        let b = named_on(b, egui::WidgetType::Button, format!("Options for {name}"), open).on_hover_cursor(egui::CursorIcon::PointingHand);
+        options = b.clicked();
         let pts = if open { [vec2(-4.0, 2.0), vec2(0.0, -2.0), vec2(4.0, 2.0)] } else { [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)] };
-        p.add(Shape::line(pts.map(|v| c + v).to_vec(), Stroke::new(1.4_f32, text_dim())));
+        ui.painter().add(Shape::line(pts.map(|v| c + v).to_vec(), Stroke::new(1.4_f32, text_dim())));
     }
     let at_switch = resp.interact_pointer_pos().is_none_or(|p| p.x > sw.left() - 8.0);
-    (resp.clicked() && (!on || at_switch), resp.clicked() && on && !at_switch)
+    let clicked = resp.clicked();
+    if cut {
+        resp.on_hover_text(status);
+    }
+    (clicked && (!on || at_switch), options || (clicked && on && !at_switch))
 }
 
 fn fact(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
@@ -326,7 +342,7 @@ fn legend(ui: &mut egui::Ui, items: &[(Color32, &str)]) {
         for (c, t) in items {
             let (r, _) = ui.allocate_exact_size(vec2(9.0, 14.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 4.0, *c);
-            ui.label(RichText::new(*t).size(10.5).color(text_dim()));
+            ui.label(RichText::new(*t).size(11.0).color(text_dim()));
             ui.add_space(3.0);
         }
     });
@@ -787,7 +803,7 @@ impl App {
                     ui.label(RichText::new(chrono::Utc::now().format("%H:%M UTC").to_string()).size(11.5).color(text_dim()));
                 });
             });
-            let box_ = ui.add(egui::TextEdit::singleline(&mut self.intel_ui.search).hint_text("Find a ship, flight, place or satellite").desired_width(f32::INFINITY));
+            let box_ = ui.add(field(&mut self.intel_ui.search, "Find a ship, flight, place or satellite").desired_width(f32::INFINITY));
             if box_.changed() {
                 // A pasted view, from Copy view or from an osirisai.live link, opens at once.
                 let t = self.intel_ui.search.trim().to_string();
@@ -798,7 +814,7 @@ impl App {
                     self.dirty = true;
                 }
             }
-            egui::ScrollArea::vertical().id_salt("intel_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("intel_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
                 let q = self.intel_ui.search.trim().to_lowercase();
                 if q.len() >= 2 {
                     self.intel_results(ui, &q, v);
@@ -833,7 +849,7 @@ impl App {
                         if open {
                             ui.indent(l.key(), |ui| {
                                 self.intel_layer_options(ui, l, v);
-                                ui.add(egui::Label::new(RichText::new(format!("Source: {}", l.source())).size(10.5).color(text_dim())).wrap());
+                                ui.add(egui::Label::new(RichText::new(format!("Source: {}", l.source())).size(11.0).color(text_dim())).wrap());
                             });
                             ui.add_space(4.0);
                         }
@@ -946,7 +962,7 @@ impl App {
                 legend(ui, &[(panels::wind_color(0.05, dark), "Calm"), (panels::wind_color(0.4, dark), &format!("{:.0}", top * 0.4)), (panels::wind_color(0.7, dark), &format!("{:.0}", top * 0.7)), (panels::wind_color(1.0, dark), &format!("{top:.0} km/h"))]);
             }
             IntelLayer::Rain => {
-                ui.add(egui::Slider::new(&mut self.intel_ui.x.rain_opacity, 0.2..=1.0).show_value(false).text(RichText::new("Strength").size(11.0)));
+                ui.add(egui::Slider::new(&mut self.intel_ui.x.rain_opacity, 0.2..=1.0).show_value(false).text(RichText::new("Strength").size(11.0))).called("Rain strength");
                 ui.checkbox(&mut self.intel_ui.x.us_radar, RichText::new("Live radar over the US").size(12.0));
                 ui.label(RichText::new("Satellite rain covers the world but arrives several hours late. Move the time bar to replay it.").size(11.0).color(text_dim()));
             }
@@ -996,7 +1012,7 @@ impl App {
                     for w in QuakeWindow::ALL {
                         ui.selectable_value(&mut self.intel_ui.window, w, w.label());
                     }
-                });
+                }).response.called("Earthquakes from");
                 legend(ui, &[(quake_color(10.0), "<70 km deep"), (quake_color(100.0), "70–300"), (quake_color(400.0), ">300")]);
                 for q in v.quakes.data.iter().take(3) {
                     let label = RichText::new(trim(&format!("M{:.1}  {}", q.mag, q.place), 34)).size(11.5);
@@ -1038,6 +1054,7 @@ impl App {
         let mut row = |ui: &mut egui::Ui, color: Color32, name: &str, sub: &str| -> bool {
             any = true;
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+            let resp = named(resp, egui::WidgetType::Button, format!("{name}. {sub}"));
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(6), subtle_hover());
@@ -1102,7 +1119,7 @@ impl App {
         let tall = if self.intel_ui.inspect_h > 0.0 { self.intel_ui.inspect_h } else { 330.0 };
         let rect = Rect::from_min_size(pos2(map.right() - 312.0, map.top() + 12.0), vec2(300.0, (tall + 26.0).min(map.height() - 130.0).max(160.0)));
         overlay_panel(ui, rect, "intel_inspector", |ui| {
-            let out = egui::ScrollArea::vertical().id_salt("intel_inspect_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            let out = egui::ScrollArea::vertical().id_salt("intel_inspect_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
             let close: bool;
             let head = |ui: &mut egui::Ui, kind: &str, color: Color32, title: &str| {
@@ -1110,7 +1127,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(kind).size(11.0).strong().color(color));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        x = ui.add(egui::Button::new(RichText::new("×").size(16.0)).frame(false)).on_hover_text("Close").clicked();
+                        x = icon_button(ui, "×", "Close").clicked();
                     });
                 });
                 ui.add(egui::Label::new(RichText::new(title).size(16.0).strong()).wrap());
@@ -1222,7 +1239,7 @@ impl App {
                     if !s.note.is_empty() {
                         ui.add(egui::Label::new(RichText::new(&s.note).size(11.0).color(text_dim())).wrap());
                     }
-                    ui.add(egui::Label::new(RichText::new(format!("Source: {}", s.layer.source())).size(10.5).color(text_dim())).wrap());
+                    ui.add(egui::Label::new(RichText::new(format!("Source: {}", s.layer.source())).size(11.0).color(text_dim())).wrap());
                 }
                 Picked::Cable(i) => {
                     let Some(c) = intel::cables().get(*i) else { return };

@@ -64,7 +64,7 @@ fn menu_section(ui: &mut egui::Ui, title: &str) {
     let p = pal();
     ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(10.5).strong().color(p.accent));
+        ui.label(RichText::new(title).size(11.0).strong().color(p.accent));
     });
     ui.add_space(3.0);
 }
@@ -134,7 +134,7 @@ fn load_waveform(ui: &mut egui::Ui, w: f32, h: f32, l1: &[f32], l5: &[f32], l15:
     neatcraft_spline(ui.painter(), inner, s15, max_y, COL_VIOLET, false, false);
     // Peak badge anchored at bottom center
     let peak_txt = format!("Peak Load: {:.2}", peak);
-    let g = ui.painter().layout_no_wrap(peak_txt, FontId::proportional(10.5), p.text_dim);
+    let g = ui.painter().layout_no_wrap(peak_txt, FontId::proportional(11.0), p.text_dim);
     let bg_r = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 12.0), vec2(g.size().x + 14.0, 16.0));
     ui.painter().rect_filled(bg_r, CornerRadius::same(8), with_alpha(p.card, 225));
     ui.painter().rect_stroke(bg_r, CornerRadius::same(8), Stroke::new(1.0_f32, p.card_border), StrokeKind::Inside);
@@ -269,7 +269,8 @@ impl App {
                 let sel = tab == active_tab;
                 let g = ui.painter().layout_no_wrap(tab.label().to_string(), FontId::proportional(11.5), if sel { Color32::WHITE } else { p.text_dim });
                 let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 24.0), Sense::click());
-                let fill = if sel { p.accent } else if resp.hovered() { p.subtle_hover } else { p.well };
+                let resp = named_on(resp, egui::WidgetType::SelectableLabel, tab.label(), sel);
+                let fill = if sel { p.accent_fill } else if resp.hovered() { p.subtle_hover } else { p.well };
                 ui.painter().rect_filled(r, CornerRadius::same(4), fill);
                 ui.painter().galley(r.center() - g.size() / 2.0, g, if sel { Color32::WHITE } else { p.text_dim });
                 if resp.hovered() {
@@ -280,7 +281,8 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (cr, cresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                let (cr, cresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                let cresp = named(cresp, egui::WidgetType::Button, "Close").on_hover_cursor(egui::CursorIcon::PointingHand);
                 if cresp.hovered() {
                     ui.painter().rect_filled(cr, CornerRadius::same(4), p.subtle_hover);
                 }
@@ -308,7 +310,7 @@ impl App {
             .id_salt(("top_menu_scroll", active_tab as u8))
             .max_height(scroll_max_h)
             .auto_shrink([false, true])
-            .show(ui, |ui| {
+            .show_following(ui, |ui| {
                 match active_tab {
                     TopMenuTab::Overview | TopMenuTab::Cpu => {
                         let col_w = (pop_w - 18.0) * 0.5;

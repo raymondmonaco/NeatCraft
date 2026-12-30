@@ -952,6 +952,15 @@ pub fn fmt_temp(c: f64, use_f: bool) -> String {
     }
 }
 
+/// Miles for people who read temperatures in Fahrenheit, kilometres for everyone else.
+pub fn fmt_wind(kmh: f64, use_f: bool) -> String {
+    if use_f {
+        format!("{:.0} mph", kmh * 0.621371)
+    } else {
+        format!("{kmh:.0} km/h")
+    }
+}
+
 /// One-line summary for the daily report and the menu bar.
 pub fn summary(w: &Weather, use_f: bool) -> String {
     let today = w.days.first();

@@ -354,17 +354,17 @@ impl App {
                 ui.label(RichText::new("Your vault requires BOTH your Master Password and a 128-bit Secret Key — so a stolen password alone can never decrypt your data.").size(12.0).color(text_dim()));
                 ui.add_space(8.0);
                 ui.label(RichText::new("Master Password").size(12.0).strong());
-                ui.add(egui::TextEdit::singleline(&mut self.vault_ui.setup_master).password(true).hint_text("At least 10 characters…").desired_width(340.0));
+                ui.add(field(&mut self.vault_ui.setup_master, "At least 10 characters…").named("Master password, at least 10 characters").password(true).desired_width(340.0));
                 let ent = vault::password_entropy_bits(&self.vault_ui.setup_master);
                 ui.label(RichText::new(format!("Strength: {:.0} bits entropy", ent)).size(11.5).color(if ent >= 60.0 { good() } else if ent >= 40.0 { warn() } else { text_faint() }));
                 ui.add_space(4.0);
                 ui.label(RichText::new("Confirm Master Password").size(12.0).strong());
-                ui.add(egui::TextEdit::singleline(&mut self.vault_ui.setup_confirm).password(true).hint_text("Re-enter master password…").desired_width(340.0));
+                ui.add(field(&mut self.vault_ui.setup_confirm, "Re-enter master password…").named("Confirm master password").password(true).desired_width(340.0));
                 ui.add_space(6.0);
                 ui.label(RichText::new("Your 128-bit Secret Key (save in your Emergency Kit!)").size(12.0).strong());
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&self.vault_ui.setup_secret_key).monospace().strong().color(accent()));
-                    if ui.small_button("Regenerate").clicked() {
+                    if ui.button("Regenerate").clicked() {
                         self.vault_ui.setup_secret_key = vault::generate_secret_key();
                     }
                 });
@@ -416,7 +416,7 @@ impl App {
             ui.add_space(12.0);
             // Option 2: Passwordless Login
             vpanel(ui, |ui| {
-                ui.set_width((w * 0.44 - 38.0).max(260.0));
+                fill_width(ui);
                 section_title(ui, &format!("Passwordless Login ({})", crate::platform::os().device_unlock()));
                 ui.label(RichText::new(crate::platform::os().passwordless_blurb()).size(12.0).color(text_dim()));
                 ui.add_space(10.0);
@@ -501,10 +501,10 @@ impl App {
                 }
                 if !is_pwless {
                     ui.label(RichText::new("Master Password").size(12.0).strong());
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.vault_ui.unlock_master).password(true).desired_width(390.0));
+                    let r = ui.add(field(&mut self.vault_ui.unlock_master, "").named("Master password").password(true).desired_width(390.0));
                     ui.add_space(4.0);
                     ui.label(RichText::new("Secret Key (NC-…)").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut self.vault_ui.unlock_secret_key).hint_text("NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX").desired_width(390.0));
+                    ui.add(field(&mut self.vault_ui.unlock_secret_key, "NC-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX").named("Secret Key").desired_width(390.0));
                     ui.add_space(8.0);
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if enter || action_button(ui, "Unlock Vault", !bio_on).clicked() {
@@ -562,7 +562,7 @@ impl App {
                 ui.horizontal(|ui| {
                     section_title(ui, "Add New Vault Item");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Cancel").clicked() {
+                        if ui.button("Cancel").clicked() {
                             self.vault_ui.adding_item = false;
                         }
                     });
@@ -581,90 +581,90 @@ impl App {
                             for v in &visible_vaults {
                                 ui.selectable_value(&mut self.vault_ui.f_vault_id, v.id.clone(), &v.name);
                             }
-                        });
+                        }).response.called("Vault");
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     left_label(ui, 110.0, "Title");
-                    ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_title).hint_text("e.g. GitHub, Visa, Production API…").desired_width(320.0));
+                    ui.add(field(&mut self.vault_ui.f_title, "e.g. GitHub, Visa, Production API…").named("Title").desired_width(320.0));
                 });
                 match self.vault_ui.new_kind_idx {
                     0 => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Username / Email");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).desired_width(280.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "").named("Username / Email").desired_width(280.0));
                             ui.label("URL");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_c).hint_text("https://…").desired_width(240.0));
+                            ui.add(field(&mut self.vault_ui.f_c, "https://…").named("URL").desired_width(240.0));
                         });
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Password");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_b).desired_width(280.0));
-                            if ui.small_button("Generate").clicked() {
+                            ui.add(field(&mut self.vault_ui.f_b, "").named("Password").desired_width(280.0));
+                            if ui.button("Generate").clicked() {
                                 self.vault_ui.f_b = vault::generate_password(20, true, true, true, true, true);
                             }
                             ui.label("2FA Secret");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_d).hint_text("Base32 TOTP key").desired_width(180.0));
+                            ui.add(field(&mut self.vault_ui.f_d, "Base32 TOTP key").named("2FA Secret").desired_width(180.0));
                         });
                     }
                     1 => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Website / RP");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).hint_text("example.com").desired_width(240.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "example.com").named("Website / RP").desired_width(240.0));
                             ui.label("Username");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_b).desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.f_b, "").named("Username").desired_width(220.0));
                         });
                         ui.label(RichText::new("A genuine Ed25519 FIDO2/WebAuthn passkey pair will be generated and sealed inside your encrypted vault.").size(11.5).color(text_dim()));
                     }
                     2 => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Cardholder");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "").named("Cardholder").desired_width(220.0));
                             ui.label("Card Number");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_b).desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.f_b, "").named("Card Number").desired_width(220.0));
                         });
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Expiry (MM/YY)");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_c).desired_width(90.0));
+                            ui.add(field(&mut self.vault_ui.f_c, "").named("Expiry (MM/YY)").desired_width(90.0));
                             ui.label("CVV");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_d).desired_width(70.0));
+                            ui.add(field(&mut self.vault_ui.f_d, "").named("CVV").desired_width(70.0));
                             ui.label("ZIP");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_e).desired_width(90.0));
+                            ui.add(field(&mut self.vault_ui.f_e, "").named("ZIP").desired_width(90.0));
                         });
                     }
                     3 => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Full Name");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "").named("Full Name").desired_width(220.0));
                             ui.label("Email");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_b).desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.f_b, "").named("Email").desired_width(220.0));
                         });
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Phone");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_c).desired_width(160.0));
+                            ui.add(field(&mut self.vault_ui.f_c, "").named("Phone").desired_width(160.0));
                             ui.label("Address");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_d).desired_width(260.0));
+                            ui.add(field(&mut self.vault_ui.f_d, "").named("Address").desired_width(260.0));
                         });
                     }
                     4 => {
-                        ui.add(egui::TextEdit::multiline(&mut self.vault_ui.f_a).hint_text("Encrypted note contents…").desired_rows(3).desired_width(580.0));
+                        ui.add(egui::TextEdit::multiline(&mut self.vault_ui.f_a).hint_text("Encrypted note contents…").desired_rows(3).desired_width(580.0)).called("Note");
                     }
                     5 => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Key Comment");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).hint_text("you@macbook").desired_width(260.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "you@macbook").named("Key Comment").desired_width(260.0));
                         });
                         ui.label(RichText::new("Generates an Ed25519 OpenSSH keypair stored encrypted in your vault.").size(11.5).color(text_dim()));
                     }
                     _ => {
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Env Variable");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_a).hint_text("STRIPE_API_KEY").desired_width(200.0));
+                            ui.add(field(&mut self.vault_ui.f_a, "STRIPE_API_KEY").named("Env Variable").desired_width(200.0));
                             ui.label("Secret Value");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_b).desired_width(260.0));
+                            ui.add(field(&mut self.vault_ui.f_b, "").named("Secret Value").desired_width(260.0));
                         });
                         ui.horizontal(|ui| {
                             left_label(ui, 110.0, "Environment");
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.f_c).hint_text("production / staging").desired_width(200.0));
+                            ui.add(field(&mut self.vault_ui.f_c, "production / staging").named("Environment").desired_width(200.0));
                         });
                     }
                 }
@@ -747,9 +747,8 @@ impl App {
         }
 
         let avail = ui.available_size();
-        let left_w = 185.0_f32;
-        let mid_w = 270.0_f32;
-        let right_w = (avail.x - left_w - mid_w - 24.0).max(300.0);
+        let left_w = (avail.x * 0.22).min(185.0);
+        let mid_w = (avail.x * 0.29).min(270.0);
         let h = (avail.y - 8.0).max(320.0);
 
         ui.horizontal_top(|ui| {
@@ -771,10 +770,10 @@ impl App {
                 }
                 ui.separator();
                 section_title(ui, "New Vault");
-                ui.add(egui::TextEdit::singleline(&mut self.vault_ui.new_vault_name).hint_text("Vault name…").desired_width(148.0));
+                ui.add(field(&mut self.vault_ui.new_vault_name, "Vault name…").desired_width(left_w - 37.0));
                 ui.checkbox(&mut self.vault_ui.new_vault_travel_safe, "Safe for Travel");
                 ui.checkbox(&mut self.vault_ui.new_vault_business, "Business Trust Gate");
-                if ui.small_button("+ Add Vault").clicked() && !self.vault_ui.new_vault_name.trim().is_empty() {
+                if ui.button("+ Add Vault").clicked() && !self.vault_ui.new_vault_name.trim().is_empty() {
                     let name = self.vault_ui.new_vault_name.trim().to_string();
                     let id = name.to_lowercase().replace(' ', "_");
                     if let Some(d) = &mut self.vault_ui.unlocked {
@@ -799,10 +798,10 @@ impl App {
             vpanel(ui, |ui| {
                 ui.set_width(mid_w - 20.0);
                 ui.set_height(h - 20.0);
-                ui.add(egui::TextEdit::singleline(&mut self.vault_ui.search).hint_text("Search vault…").desired_width(mid_w - 30.0));
+                ui.add(field(&mut self.vault_ui.search, "Search vault…").desired_width(mid_w - 30.0));
                 ui.add_space(4.0);
                 let q = self.vault_ui.search.to_lowercase();
-                egui::ScrollArea::vertical().id_salt("vault_items_list").auto_shrink([false, false]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("vault_items_list").auto_shrink([false, false]).show_following(ui, |ui| {
                     for it in &data.items {
                         if !visible_ids.contains(&it.vault_id) {
                             continue;
@@ -835,7 +834,7 @@ impl App {
             ui.add_space(6.0);
             // Right: Item Details Inspector
             vpanel(ui, |ui| {
-                ui.set_width(right_w - 20.0);
+                fill_width(ui);
                 ui.set_height(h - 20.0);
                 let sel_item = self.vault_ui.selected_item_id.as_ref().and_then(|id| data.items.iter().find(|x| &x.id == id)).cloned();
                 let Some(item) = sel_item else {
@@ -850,12 +849,12 @@ impl App {
                     return;
                 };
 
-                egui::ScrollArea::vertical().id_salt("vault_detail").auto_shrink([false, false]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("vault_detail").auto_shrink([false, false]).show_following(ui, |ui| {
+                    ui.label(RichText::new(&item.title).size(18.0).strong());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&item.title).size(18.0).strong());
                         badge(ui, item.kind.type_label(), accent());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Delete").clicked() {
+                            if ui.button("Delete").clicked() {
                                 if let Some(d) = &mut self.vault_ui.unlocked {
                                     d.items.retain(|x| x.id != item.id);
                                     d.log("Delete Item", format!("Removed '{}'", item.title));
@@ -864,7 +863,7 @@ impl App {
                                 let _ = self.vault_ui.persist_now();
                                 return;
                             }
-                            if ui.small_button(if self.vault_ui.reveal_secret { "Hide" } else { "Reveal" }).clicked() {
+                            if ui.button(if self.vault_ui.reveal_secret { "Hide" } else { "Reveal" }).clicked() {
                                 self.vault_ui.reveal_secret = !self.vault_ui.reveal_secret;
                             }
                         });
@@ -880,23 +879,23 @@ impl App {
                             if breach_count.unwrap_or(0) > 0 {
                                 ui.label(RichText::new(format!("⚠ Compromised in {} known breaches — rotate this password!", breach_count.unwrap_or(1))).color(bad()).strong());
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 left_label(ui, 95.0, RichText::new("Username").color(text_dim()));
                                 ui.label(RichText::new(username).strong());
-                                if ui.small_button("Copy").clicked() {
+                                if ui.button("Copy").clicked() {
                                     self.vault_ui.copy_sensitive(ctx, username);
                                     self.toast("Username copied (auto-clears).");
                                 }
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 left_label(ui, 95.0, RichText::new("Password").color(text_dim()));
                                 let disp = if self.vault_ui.reveal_secret { password.as_str() } else { "••••••••••••••••" };
                                 ui.label(RichText::new(disp).monospace());
-                                if ui.small_button("Copy").clicked() {
+                                if ui.button("Copy").clicked() {
                                     self.vault_ui.copy_sensitive(ctx, password);
                                     self.toast("Password copied (auto-clears in 30s).");
                                 }
-                                if ui.small_button("Rotate").clicked() {
+                                if ui.button("Rotate").clicked() {
                                     let new_pw = vault::generate_password(20, true, true, true, true, true);
                                     if let Some(d) = &mut self.vault_ui.unlocked {
                                         if let Some(it) = d.items.iter_mut().find(|x| x.id == item.id) {
@@ -917,7 +916,7 @@ impl App {
                             if !url.is_empty() {
                                 ui.horizontal(|ui| {
                                     left_label(ui, 95.0, RichText::new("Website").color(text_dim()));
-                                    if ui.link(url).clicked() {
+                                    if text_link(ui, url).clicked() {
                                         fsutil::open_url(url);
                                     }
                                 });
@@ -936,7 +935,7 @@ impl App {
                                         left_label(ui, 95.0, RichText::new("2FA Code").color(text_dim()));
                                         ui.label(RichText::new(&code).size(18.0).monospace().strong().color(accent()));
                                         ui.label(RichText::new(format!("{rem}s")).size(11.5).color(text_dim()));
-                                        if ui.small_button("Copy 2FA").clicked() {
+                                        if ui.button("Copy 2FA").clicked() {
                                             self.vault_ui.copy_sensitive(ctx, &code.replace(' ', ""));
                                             self.toast("2FA code copied.");
                                         }
@@ -952,7 +951,7 @@ impl App {
                             ui.label(format!("Website: {relying_party} · User: {username}"));
                             ui.label(RichText::new(format!("Credential ID: {} · Signs: {sign_count}", trim(credential_id, 28))).size(11.5).color(text_dim()));
                             ui.label(RichText::new(format!("Public Key (Ed25519): {}", trim(public_key_b64, 38))).monospace().size(11.0));
-                            if ui.small_button("Test WebAuthn Challenge Sign").clicked() {
+                            if ui.button("Test WebAuthn Challenge Sign").clicked() {
                                 if let Ok(sig) = vault::sign_passkey_challenge(private_key_pkcs8_b64, &format!("challenge-{}", now_secs())) {
                                     self.vault_ui.passkey_sig_out = sig;
                                     if let Some(d) = &mut self.vault_ui.unlocked {
@@ -974,7 +973,7 @@ impl App {
                             let masked = if self.vault_ui.reveal_secret { number.clone() } else { format!("•••• •••• •••• {}", number.chars().rev().take(4).collect::<String>().chars().rev().collect::<String>()) };
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(masked).monospace().strong());
-                                if ui.small_button("Copy Number").clicked() {
+                                if ui.button("Copy Number").clicked() {
                                     self.vault_ui.copy_sensitive(ctx, number);
                                     self.toast("Card number copied.");
                                 }
@@ -985,7 +984,7 @@ impl App {
                             ui.label(RichText::new(full_name).strong());
                             ui.label(format!("Email: {email} · Phone: {phone}"));
                             ui.label(format!("Address: {street} {city}"));
-                            if ui.small_button("Copy Full Identity").clicked() {
+                            if ui.button("Copy Full Identity").clicked() {
                                 self.vault_ui.copy_sensitive(ctx, &format!("{full_name}\n{email}\n{phone}\n{street} {city}"));
                                 self.toast("Identity copied.");
                             }
@@ -993,7 +992,7 @@ impl App {
                         ItemKind::SecureNote { body, attachments } => {
                             ui.label(body);
                             ui.add_space(6.0);
-                            if ui.small_button("Attach Encrypted File…").clicked() {
+                            if ui.button("Attach Encrypted File…").clicked() {
                                 if let Some(path) = crate::ui_tool::choose_file("Choose a file to encrypt inside NeatCraft Vault") {
                                     if let Ok(bytes) = std::fs::read(&path) {
                                         if bytes.len() <= 5 * 1024 * 1024 {
@@ -1022,7 +1021,7 @@ impl App {
                             for att in attachments {
                                 ui.horizontal(|ui| {
                                     ui.label(format!("📎 {} ({})", att.filename, human_bytes(att.size)));
-                                    if ui.small_button("Decrypt to Desktop").clicked() {
+                                    if ui.button("Decrypt to Desktop").clicked() {
                                         if let Ok(raw) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &att.data_b64) {
                                             let dst = crate::platform::desktop_dir().join(&att.filename);
                                             if std::fs::write(&dst, raw).is_ok() {
@@ -1037,7 +1036,7 @@ impl App {
                             ui.label(format!("Type: {key_type} · Comment: {comment}"));
                             ui.label(RichText::new(format!("Fingerprint: {fingerprint}")).monospace().size(11.5));
                             ui.label(RichText::new(trim(public_key, 64)).monospace().size(11.0).color(text_dim()));
-                            if ui.small_button("Copy Public Key").clicked() {
+                            if ui.button("Copy Public Key").clicked() {
                                 ctx.copy_text(public_key.clone());
                                 self.toast("SSH public key copied.");
                             }
@@ -1048,11 +1047,11 @@ impl App {
                             ui.label(format!("Variable: {env_var} · Environment: {environment}"));
                             ui.label(RichText::new(if self.vault_ui.reveal_secret { secret_value.as_str() } else { "••••••••••••••••••••" }).monospace());
                             ui.horizontal(|ui| {
-                                if ui.small_button("Copy Secret").clicked() {
+                                if ui.button("Copy Secret").clicked() {
                                     self.vault_ui.copy_sensitive(ctx, secret_value);
                                     self.toast("Secret copied (auto-clears).");
                                 }
-                                if ui.small_button("Copy CLI Ref").clicked() {
+                                if ui.button("Copy CLI Ref").clicked() {
                                     ctx.copy_text(format!("neatcraft --secret \"{cli_ref}\""));
                                     self.toast("CLI secret command copied.");
                                 }
@@ -1065,12 +1064,12 @@ impl App {
                     ui.add_space(10.0);
                     ui.separator();
                     section_title(ui, "Expiring Share Link (No Account Needed)");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Expires in:");
                         for (h_val, lbl) in [(1u64, "1 hr"), (24, "1 day"), (168, "7 days")] {
                             ui.selectable_value(&mut self.vault_ui.share_hours, h_val, lbl);
                         }
-                        if ui.small_button("Create Share Link…").clicked() {
+                        if ui.button("Create Share Link…").clicked() {
                             match vault::create_expiring_share_html(&item, self.vault_ui.share_hours) {
                                 Ok((path, passcode)) => {
                                     self.vault_ui.share_result = format!("Saved {} · One-time passcode: {}", fsutil::display_path(&path), passcode);
@@ -1094,7 +1093,7 @@ impl App {
     // ------------------------------------------------------------ Tab 2: Generator
 
     fn vault_tab_generator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let w = ui.available_width().min(720.0);
+        let w = (ui.available_width() - 30.0).min(720.0);
         vpanel(ui, |ui| {
             ui.set_width(w);
             section_title(ui, "Cryptographic Password & Passphrase Generator");
@@ -1174,10 +1173,10 @@ impl App {
         let sum = vault::audit_vault_health(&data);
         let w = ui.available_width();
 
-        egui::ScrollArea::vertical().id_salt("watchtower_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("watchtower_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             ui.horizontal_top(|ui| {
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.52 - 24.0).max(340.0));
+                    ui.set_width(w * 0.52 - 24.0);
                     ui.horizontal(|ui| {
                         section_title(ui, "Password Health & Breach Check");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1224,7 +1223,7 @@ impl App {
                     });
                     ui.add_space(6.0);
                     for (_id, title, sev, reason) in sum.risks.iter().take(10) {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             badge(ui, if *sev == 1 { "HIGH" } else { "MED" }, if *sev == 1 { bad() } else { warn() });
                             ui.label(RichText::new(title).strong());
                             ui.label(RichText::new(reason).size(11.5).color(text_dim()));
@@ -1237,13 +1236,12 @@ impl App {
 
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    let rw = (w * 0.48 - 34.0).max(280.0);
                     // Dark Web Email Monitor (up to 5 email addresses)
                     vpanel(ui, |ui| {
-                        ui.set_width(rw);
+                        fill_width(ui);
                         section_title(ui, "Dark Web Email Monitor (Up to 5 Emails)");
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.new_monitor_email).hint_text("you@domain.com").desired_width(190.0));
+                            ui.add(field(&mut self.vault_ui.new_monitor_email, "you@domain.com").desired_width((ui.available_width() - 90.0).min(190.0)));
                             let can_add = data.monitored_emails.len() < 5 && self.vault_ui.new_monitor_email.contains('@');
                             if ui.add_enabled(can_add, egui::Button::new("Monitor")).clicked() {
                                 let em = self.vault_ui.new_monitor_email.trim().to_string();
@@ -1267,7 +1265,7 @@ impl App {
                                 ui.label(RichText::new(&m.email).strong());
                                 ui.label(RichText::new(format!("({} logins) · {}", m.linked_logins, m.status)).size(11.0).color(text_dim()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("✕").clicked() {
+                                    if icon_button(ui, "✕", &format!("Stop watching {}", m.email)).clicked() {
                                         del_em = Some(i);
                                     }
                                 });
@@ -1283,11 +1281,11 @@ impl App {
                     ui.add_space(10.0);
                     // Phishing URL Guard
                     vpanel(ui, |ui| {
-                        ui.set_width(rw);
+                        fill_width(ui);
                         section_title(ui, "Phishing & Lookalike URL Guard");
                         ui.label(RichText::new("Check any suspicious login link for typosquatting, punycode homographs, or subdomain spoofing before entering credentials.").size(11.5).color(text_dim()));
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.vault_ui.phishing_check_url).hint_text("https://paypa1-verify.com/login").desired_width(220.0));
+                            ui.add(field(&mut self.vault_ui.phishing_check_url, "Paste a link…").named("Link to check").desired_width((ui.available_width() - 110.0).min(220.0)));
                             if ui.button("Inspect URL").clicked() {
                                 let known: Vec<String> = data.items.iter().filter_map(|i| match &i.kind {
                                     ItemKind::Login { url, .. } => Some(vault::extract_host(url)),
@@ -1315,9 +1313,8 @@ impl App {
 
     fn vault_tab_dev_ssh(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(data) = self.vault_ui.unlocked.clone() else { return };
-        let w = ui.available_width();
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "SSH Keys & Agent");
             let keys: Vec<&VaultItem> = data.items.iter().filter(|i| matches!(i.kind, ItemKind::SshKey { .. })).collect();
             if keys.is_empty() {
@@ -1329,7 +1326,7 @@ impl App {
                         ui.label(RichText::new(&k.title).strong());
                         ui.label(RichText::new(fingerprint).monospace().size(11.5).color(text_dim()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Copy Public Key").clicked() {
+                            if ui.button("Copy Public Key").clicked() {
                                 ctx.copy_text(public_key.clone());
                                 self.toast("SSH public key copied.");
                             }
@@ -1340,7 +1337,7 @@ impl App {
         });
         ui.add_space(10.0);
         vpanel(ui, |ui| {
-            ui.set_width(w - 28.0);
+            fill_width(ui);
             section_title(ui, "Developer CLI Secrets (Keep Keys Out of Source Code)");
             ui.label(RichText::new("Inject secrets directly into scripts or terminals without writing .env files: neatcraft --secret \"nc://Vault/Item/value\"").size(12.0).color(text_dim()));
             let secs: Vec<&VaultItem> = data.items.iter().filter(|i| matches!(i.kind, ItemKind::DevSecret { .. })).collect();
@@ -1356,7 +1353,7 @@ impl App {
                         ui.label(RichText::new(env_var).monospace().strong());
                         ui.label(RichText::new(&cmd).monospace().size(11.0).color(text_dim()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Copy CLI").clicked() {
+                            if ui.button("Copy CLI").clicked() {
                                 ctx.copy_text(cmd.clone());
                                 self.toast("CLI command copied.");
                             }
@@ -1372,9 +1369,9 @@ impl App {
     fn vault_tab_sync_share(&mut self, ui: &mut egui::Ui) {
         let Some(data) = self.vault_ui.unlocked.clone() else { return };
         let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("vault_sync_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("vault_sync_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Zero-Knowledge Sync Folder (Cross-Device & Family Sync)");
                 ui.label(RichText::new(format!("Choose any synced folder ({}). NeatCraft writes ONLY your AES-256-GCM encrypted .ncvault file there.", crate::platform::os().cloud_folders())).size(12.0).color(text_dim()));
                 ui.horizontal(|ui| {
@@ -1408,10 +1405,10 @@ impl App {
             });
             ui.add_space(10.0);
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, &format!("Import & Export ({})", crate::platform::os().csv_sources()));
                 ui.label(RichText::new("Paste CSV rows (header: title,url,username,password,totp,notes) to import logins directly into your encrypted vault:").size(12.0).color(text_dim()));
-                ui.add(egui::TextEdit::multiline(&mut self.vault_ui.csv_paste).desired_rows(4).desired_width(w - 56.0));
+                ui.add(egui::TextEdit::multiline(&mut self.vault_ui.csv_paste).desired_rows(4).desired_width(w - 56.0)).called("Rows to import, as comma-separated text");
                 ui.horizontal(|ui| {
                     if action_button(ui, "Import CSV into Vault", true).clicked() && !self.vault_ui.csv_paste.trim().is_empty() {
                         let imported = vault::import_csv_logins(&self.vault_ui.csv_paste, "personal");
@@ -1444,7 +1441,7 @@ impl App {
 
     fn vault_tab_governance(&mut self, ui: &mut egui::Ui) {
         let w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt("vault_gov_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("vault_gov_scroll").auto_shrink([false, false]).show_following(ui, |ui| {
             ui.horizontal_top(|ui| {
                 // Admin Security Policies
                 vpanel(ui, |ui| {
@@ -1476,11 +1473,11 @@ impl App {
                 ui.add_space(10.0);
                 // Real macOS Device Health Trust Checks
                 vpanel(ui, |ui| {
-                    ui.set_width((w * 0.52 - 34.0).max(320.0));
+                    fill_width(ui);
                     ui.horizontal(|ui| {
                         section_title(ui, "Device Health Trust Checks");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Check Again").clicked() {
+                            if ui.button("Check Again").clicked() {
                                 if let Some(d) = &self.vault_ui.unlocked {
                                     self.vault_ui.device_checks = vault::run_device_health_checks(&d.policy);
                                 }
@@ -1500,7 +1497,7 @@ impl App {
             ui.add_space(10.0);
             // Activity Audit Log
             vpanel(ui, |ui| {
-                ui.set_width(w - 28.0);
+                fill_width(ui);
                 section_title(ui, "Vault Activity & Access Audit Log");
                 if let Some(d) = &self.vault_ui.unlocked {
                     for ev in d.audit_log.iter().take(25) {

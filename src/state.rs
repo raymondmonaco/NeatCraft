@@ -353,6 +353,10 @@ pub struct Settings {
     pub bar_combined: bool,
     pub bar_mode: BarMode,
     pub theme_accent: [u8; 3],
+    /// 1.0 is the normal size.
+    pub text_size: f32,
+    /// Leaves out movement that only decorates.
+    pub reduce_motion: bool,
     pub core_style_split: bool,
     pub perf_core_color: [u8; 3],
     pub eff_core_color: [u8; 3],
@@ -431,6 +435,8 @@ impl Default for Settings {
             bar_combined: false,
             bar_mode: BarMode::Graph,
             theme_accent: [55, 142, 240],
+            text_size: 1.0,
+            reduce_motion: false,
             core_style_split: true,
             perf_core_color: [255, 130, 90],
             eff_core_color: [90, 200, 255],

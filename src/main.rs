@@ -34,6 +34,8 @@ mod theme;
 mod temp_smoke;
 mod tools;
 mod tray;
+#[cfg(test)]
+mod ui_audit;
 mod ui_flights;
 mod ui_home;
 mod ui_intel;

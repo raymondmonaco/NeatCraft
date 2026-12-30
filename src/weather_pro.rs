@@ -31,6 +31,8 @@ pub struct SourceStatus {
     pub feed: String,
     pub host: String,
     pub online: bool,
+    /// Map layers that load when someone opens them, so nothing has checked them yet.
+    pub on_demand: bool,
     pub detail: String,
     pub portal_url: String,
 }
@@ -1174,7 +1176,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "NOAA / National Weather Service".into(),
                 feed: "Forecasts, Warnings, ASOS & Area Forecast Discussions".into(),
                 host: "api.weather.gov".into(),
-                online: nws_alerts_ok || station.is_some() || afd.is_some(),
+                online: nws_alerts_ok,
+                on_demand: false,
                 detail: if let Some(ref a) = afd {
                     format!("Active ({}, {} local / {} severe alerts)", a.office, local_alerts.len(), national_alerts.len())
                 } else {
@@ -1186,7 +1189,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "NOAA NCEP openGeo".into(),
                 feed: "Direct CONUS Base Reflectivity & Storm Echo Tops WMS".into(),
                 host: "opengeo.ncep.noaa.gov".into(),
-                online: true,
+                online: false,
+                on_demand: true,
                 detail: "Direct live radar tiles available in Radar & Satellite".into(),
                 portal_url: "https://opengeo.ncep.noaa.gov/".into(),
             },
@@ -1194,7 +1198,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "NOAA NEXRAD & NESDIS GOES (IEM)".into(),
                 feed: "50-Min 11-Frame NEXRAD Loop, GOES-East/West & MRMS 24h".into(),
                 host: "mesonet.agron.iastate.edu".into(),
-                online: true,
+                online: false,
+                on_demand: true,
                 detail: "11-frame official Level-III NEXRAD mosaic & GOES tiles".into(),
                 portal_url: "https://www.ncei.noaa.gov/products/radar/next-generation-weather-radar".into(),
             },
@@ -1203,6 +1208,7 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 feed: "Day 1 & Day 2 Convective Outlooks (GeoJSON + Map Overlay)".into(),
                 host: "www.spc.noaa.gov".into(),
                 online: spc_ok,
+                on_demand: false,
                 detail: format!("{} Day 1 · {} Day 2 outlook areas", spc_day1.len(), spc_day2.len()),
                 portal_url: "https://www.spc.noaa.gov/".into(),
             },
@@ -1211,6 +1217,7 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 feed: "Active Atlantic & Pacific Tropical Cyclones".into(),
                 host: "www.nhc.noaa.gov".into(),
                 online: nhc_ok,
+                on_demand: false,
                 detail: if hurricanes.is_empty() {
                     "No active tropical cyclones".into()
                 } else {
@@ -1223,6 +1230,7 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 feed: "Worldwide Airport METAR & Official TAF Bulletins".into(),
                 host: "aviationweather.gov".into(),
                 online: awc.is_some(),
+                on_demand: false,
                 detail: awc
                     .as_ref()
                     .map(|a| format!("Nearest: {} ({})", a.icao, a.flight_cat))
@@ -1234,6 +1242,7 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 feed: "R/S/G Solar & Geomagnetic Scales + Planetary Kp Index".into(),
                 host: "services.swpc.noaa.gov".into(),
                 online: space.is_some(),
+                on_demand: false,
                 detail: space
                     .as_ref()
                     .map(|s| format!("Kp {:.2} · R{} S{} G{}", s.kp_latest, s.r_scale, s.s_scale, s.g_scale))
@@ -1244,7 +1253,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "MET Norway (Norwegian Met Institute)".into(),
                 feed: "Official Global Forecasts (International Primary Source)".into(),
                 host: "api.met.no".into(),
-                online: true,
+                online: false,
+                on_demand: true,
                 detail: "Automatic official global forecast outside US borders".into(),
                 portal_url: "https://www.met.no/en".into(),
             },
@@ -1252,7 +1262,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "Environment & Climate Change Canada".into(),
                 feed: "Direct 1km Canadian Weather Radar WMS (MSC GeoMet)".into(),
                 host: "geo.weather.gc.ca".into(),
-                online: true,
+                online: false,
+                on_demand: true,
                 detail: "Direct live Canadian radar layer in Radar & Satellite".into(),
                 portal_url: "https://weather.gc.ca/".into(),
             },
@@ -1260,7 +1271,8 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 agency: "NASA Earthdata GIBS".into(),
                 feed: "Suomi NPP VIIRS True Color Global Satellite WMTS".into(),
                 host: "gibs.earthdata.nasa.gov".into(),
-                online: true,
+                online: false,
+                on_demand: true,
                 detail: "Global true-color satellite layer in Radar & Satellite".into(),
                 portal_url: "https://worldview.earthdata.nasa.gov/".into(),
             },
@@ -1269,6 +1281,7 @@ pub fn spawn_pro_refresh(shared: SharedProWeather, lat: f64, lon: f64) {
                 feed: "5-Agency Numerical Models, Vertical Soundings & Air Quality".into(),
                 host: "open-meteo.com (Official NWP Open Data)".into(),
                 online: !models.is_empty() || sounding.is_some(),
+                on_demand: false,
                 detail: format!("{} national models active · {} AQI", models.len(), if aqi.is_some() { "CAMS/EPA" } else { "Pending" }),
                 portal_url: "https://www.ecmwf.int/".into(),
             },
