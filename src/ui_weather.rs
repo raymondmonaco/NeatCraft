@@ -561,7 +561,7 @@ impl App {
     ) {
         // Compute floating HUD rects up-front so pointer events over controls never trigger map drag/zoom
         let layers_btn_rect = Rect::from_min_size(pos2(rect.left() + 12.0, rect.bottom() - 56.0), vec2(118.0, 44.0));
-        let drawer_h = (rect.height() - 124.0).clamp(240.0, 395.0);
+        let drawer_h = (rect.height() - 124.0).clamp(180.0, 395.0);
         let drawer_rect = Rect::from_min_size(
             pos2(rect.left() + 12.0, (layers_btn_rect.top() - drawer_h - 8.0).max(rect.top() + 44.0)),
             vec2(296.0_f32.min(rect.width() - 24.0), drawer_h),
@@ -1177,7 +1177,7 @@ impl App {
             .map(|w| (w.lat, w.lon))
             .unwrap_or((self.p.settings.weather_lat.max(1.0).min(80.0), if self.p.settings.weather_lon != 0.0 { self.p.settings.weather_lon } else { -98.5795 }));
         let avail = ui.available_size();
-        let map_h = (avail.y - 6.0).max(380.0);
+        let map_h = (avail.y - 6.0).max(300.0);
         let active_layers = self.weather_ui.active_layers.clone();
 
         match self.weather_ui.layout_mode {

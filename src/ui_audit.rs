@@ -20,7 +20,7 @@ fn pages() -> Vec<String> {
     v.extend(MonTab::available().map(|t| format!("monitor:{}", t.name().to_lowercase().replace(' ', ""))));
     v.extend(["radar", "layers", "flights", "alerts", "models", "ground", "sources", "locations"].map(|t| format!("weather:{t}")));
     // Pages as they look once there is something to show
-    v.extend(["junk+results", "malware+results", "uninstaller+results", "junk+done", "tasks+filled", "tasks+board", "vault+0", "vault+1", "vault+2", "vault+3", "vault+4", "vault+5", "notifications+filled", "weather:alerts+down", "weather+data", "weather:alerts+data", "weather:models+data", "weather:ground+data", "weather:sources+data", "weather:locations+data", "monitor:weather+data", "monitor:stargazing+data", "smartcare+data", "activity+data"].map(String::from));
+    v.extend(["junk+results", "malware+results", "uninstaller+results", "junk+done", "tasks+filled", "tasks+board", "vault+0", "vault+1", "vault+2", "vault+3", "vault+4", "vault+5", "notifications+filled", "weather:alerts+down", "weather+data", "weather:layers+data", "weather:alerts+data", "weather:models+data", "weather:ground+data", "weather:sources+data", "weather:locations+data", "monitor:weather+data", "monitor:stargazing+data", "smartcare+data", "activity+data"].map(String::from));
     v
 }
 
