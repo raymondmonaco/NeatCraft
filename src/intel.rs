@@ -271,7 +271,7 @@ impl SatGroup {
     pub fn label(self) -> &'static str {
         match self {
             SatGroup::Stations => "Space stations",
-            SatGroup::Bright => "Brightest",
+            SatGroup::Bright => "Brightest objects",
             SatGroup::Weather => "Weather",
             SatGroup::Navigation => "Navigation (GPS and others)",
             SatGroup::EarthObs => "Earth observation",
