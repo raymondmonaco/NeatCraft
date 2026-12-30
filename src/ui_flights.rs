@@ -229,19 +229,7 @@ fn nice_type(a: &Aircraft) -> String {
     if a.type_name.is_empty() {
         return if a.type_code.is_empty() { "Aircraft type not reported".into() } else { a.type_code.clone() };
     }
-    // The registry writes names in capitals. Keep short words and model numbers that way.
-    a.type_name
-        .split(' ')
-        .map(|w| {
-            if w.len() <= 3 || w.chars().any(|c| c.is_ascii_digit()) {
-                w.to_string()
-            } else {
-                let mut c = w.chars();
-                c.next().map(|f| f.to_string() + &c.as_str().to_lowercase()).unwrap_or_default()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    a.type_name.clone()
 }
 
 fn matches(a: &Aircraft, q: &str) -> bool {
@@ -332,7 +320,7 @@ impl App {
         if let Some(a) = &sel {
             let here = a.position_at(now);
             if let Some(RouteState::Known(r)) = &route {
-                if let (true, Some((from, to))) = (r.plausible, r.leg(here)) {
+                if let Some((from, to)) = r.leg(here) {
                     let c = if dark { Color32::from_rgb(150, 164, 186) } else { Color32::from_rgb(110, 118, 136) };
                     draw_path(&frame, &great_circle((from.lat, from.lon), here, 48), Stroke::new(1.8_f32, with_alpha(c, 170)));
                     let ahead: Vec<Pos2> = great_circle(here, (to.lat, to.lon), 96).iter().map(|p| frame.proj.to_screen(p.0, p.1)).collect();
@@ -710,7 +698,7 @@ fn detail_panel(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect, a: &Aircraft, 
 
         // Route
         match route {
-            Some(RouteState::Known(rt)) if rt.plausible => {
+            Some(RouteState::Known(rt)) if rt.leg(a.position_at(now)).is_some() => {
                 let here = a.position_at(now);
                 if let Some((from, to)) = rt.leg(here) {
                     let done = haversine_km(from.lat, from.lon, here.0, here.1);
@@ -747,6 +735,12 @@ fn detail_panel(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect, a: &Aircraft, 
             Some(RouteState::Loading) => {
                 ui.label(RichText::new("Looking up the route…").size(12.0).color(text_dim()));
             }
+            Some(RouteState::Known(_)) => {
+                ui.label(RichText::new("The route on file doesn't match where this flight is, so it isn't shown.").size(12.0).color(text_dim()));
+            }
+            Some(RouteState::Failed(_)) => {
+                ui.label(RichText::new("Couldn't load the route. Trying again in a minute.").size(12.0).color(text_dim()));
+            }
             _ => {
                 ui.label(RichText::new("No known route for this flight.").size(12.0).color(text_dim()));
             }
@@ -776,7 +770,7 @@ fn detail_panel(ui: &mut egui::Ui, f: &mut FlightsUi, rect: Rect, a: &Aircraft, 
             facts.push(("Mach", format!("{m:.2}")));
         }
         if let Some(s) = a.selected_alt_ft {
-            facts.push(("Autopilot set to", format!("{} ft", thousands(s))));
+            facts.push(("Autopilot set to", format!("{} ft", thousands((s / 100.0).round() * 100.0))));
         }
         if let Some((d, s)) = a.wind {
             facts.push(("Wind up there", format!("{s:.0} kt from {}", compass8(d))));

@@ -8,11 +8,13 @@
 use crate::weather_pro::haversine_km;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const CREDIT: &str = "Flights: adsb.lol contributors (ODbL)";
 pub const CREDIT_URL: &str = "https://adsb.lol";
+/// Usual routes by callsign, public domain (CC0), from the Virtual Radar Server project.
+const ROUTES: &str = "https://raw.githubusercontent.com/vradarserver/standing-data/main/routes/schema-01";
 const BASE: &str = "https://api.adsb.lol";
 /// The API answers for a circle of at most this many nautical miles.
 const MAX_NM: f64 = 250.0;
@@ -104,13 +106,31 @@ fn kind_of(category: &str, type_code: &str) -> Kind {
         "A7" => Kind::Helicopter,
         "B1" | "B2" | "B3" | "B4" => Kind::Glider,
         c if c.starts_with('C') => Kind::Vehicle,
-        "" | "A0" => match type_code {
-            t if t.starts_with("C1") || t.starts_with("PA") || t.starts_with("SR2") || t.starts_with("DA4") => Kind::Light,
-            t if t.starts_with("EC") || t.starts_with("R44") || t.starts_with("H60") || t.starts_with("B06") => Kind::Helicopter,
+        // Not reported, so go by the type: species, then wake class.
+        "" | "A0" => match type_info(type_code).map(|t| t.1) {
+            Some(c) if c.starts_with('H') || c.starts_with('G') => Kind::Helicopter,
+            Some(c) if c.ends_with('L') => Kind::Light,
+            Some(c) if c.ends_with('H') || c.ends_with('J') => Kind::Heavy,
             _ => Kind::Jet,
         },
         _ => Kind::Jet,
     }
+}
+
+/// Name and class ("LM" is a landplane with medium wake) of an ICAO aircraft type code.
+fn type_info(code: &str) -> Option<(&'static str, &'static str)> {
+    static T: OnceLock<HashMap<&'static str, (&'static str, &'static str)>> = OnceLock::new();
+    T.get_or_init(|| {
+        include_str!("../assets/flights/types.tsv")
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                Some((f.next()?, (f.next()?, f.next()?)))
+            })
+            .collect()
+    })
+    .get(code)
+    .copied()
 }
 
 pub fn parse_aircraft(v: &Value, now: f64) -> Option<Aircraft> {
@@ -127,8 +147,8 @@ pub fn parse_aircraft(v: &Value, now: f64) -> Option<Aircraft> {
         callsign: s("flight"),
         reg: s("r"),
         kind: kind_of(v["category"].as_str().unwrap_or(""), &type_code),
+        type_name: type_info(&type_code).map(|t| t.0.to_string()).unwrap_or_else(|| s("desc")),
         type_code,
-        type_name: s("desc"),
         owner: s("ownOp"),
         year: s("year"),
         military: v["dbFlags"].as_i64().unwrap_or(0) & 1 == 1,
@@ -212,30 +232,53 @@ pub struct Stop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
     pub stops: Vec<Stop>,
-    /// False when the aircraft isn't anywhere near the listed route.
-    pub plausible: bool,
 }
 
 impl Route {
-    /// The leg being flown: the pair of stops with the smallest detour through `at`.
+    /// Extra distance, in km, of flying between two stops by way of `at`.
+    fn detour(w: &[Stop], at: (f64, f64)) -> f64 {
+        haversine_km(w[0].lat, w[0].lon, at.0, at.1) + haversine_km(at.0, at.1, w[1].lat, w[1].lon) - haversine_km(w[0].lat, w[0].lon, w[1].lat, w[1].lon)
+    }
+
+    /// The leg being flown: the pair of stops with the smallest detour through `at`. None when the
+    /// aircraft is nowhere near any leg, which means that the list is wrong for this flight.
     pub fn leg(&self, at: (f64, f64)) -> Option<(&Stop, &Stop)> {
-        let detour = |w: &[Stop]| {
-            haversine_km(w[0].lat, w[0].lon, at.0, at.1) + haversine_km(at.0, at.1, w[1].lat, w[1].lon) - haversine_km(w[0].lat, w[0].lon, w[1].lat, w[1].lon)
-        };
-        self.stops.windows(2).min_by(|a, b| detour(a).total_cmp(&detour(b))).map(|w| (&w[0], &w[1]))
+        let w = self.stops.windows(2).min_by(|a, b| Self::detour(a, at).total_cmp(&Self::detour(b, at)))?;
+        let direct = haversine_km(w[0].lat, w[0].lon, w[1].lat, w[1].lon);
+        (Self::detour(w, at) <= 100.0 + direct * 0.25).then_some((&w[0], &w[1]))
     }
 }
 
-pub fn parse_route(v: &Value) -> Option<Route> {
-    let stops: Vec<Stop> = v["_airports"]
-        .as_array()?
-        .iter()
-        .filter_map(|a| {
-            let code = a["iata"].as_str().filter(|s| !s.is_empty()).or(a["icao"].as_str())?;
-            Some(Stop { code: code.into(), city: a["location"].as_str().unwrap_or("").into(), lat: a["lat"].as_f64()?, lon: a["lon"].as_f64()? })
+/// Splits an airline callsign into its code and its number without leading zeros, the way the
+/// route list spells them.
+fn split_callsign(cs: &str) -> Option<(&str, &str)> {
+    if cs.len() < 4 || !cs.is_ascii() {
+        return None;
+    }
+    let (code, num) = cs.split_at(3);
+    if !code.bytes().all(|b| b.is_ascii_uppercase()) || !num.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let short = num.trim_start_matches('0');
+    let num = if short.starts_with(|c: char| c.is_ascii_digit()) { short } else { &num[num.len() - short.len() - 1..] };
+    Some((code, num))
+}
+
+/// Finds a callsign in one of the route list's CSV files: Callsign,Code,Number,AirlineCode,AirportCodes.
+fn find_route(csv: &str, code: &str, num: &str) -> Option<Route> {
+    let want = format!("{code}{num},");
+    let line = csv.lines().find(|l| l.starts_with(&want))?;
+    let stops: Vec<Stop> = line
+        .trim()
+        .rsplit(',')
+        .next()?
+        .split('-')
+        .filter_map(|icao| {
+            let a = crate::map_view::airports().iter().find(|a| a.icao == icao)?;
+            Some(Stop { code: a.iata.into(), city: a.city.into(), lat: a.lat, lon: a.lon })
         })
         .collect();
-    (stops.len() > 1).then(|| Route { stops, plausible: v["plausible"].as_bool().unwrap_or(true) })
+    (stops.len() > 1).then_some(Route { stops })
 }
 
 #[derive(Clone, Debug)]
@@ -243,6 +286,8 @@ pub enum RouteState {
     Loading,
     Known(Route),
     Unknown,
+    /// Couldn't load the list. Tried again after a minute.
+    Failed(Instant),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -277,6 +322,7 @@ struct Shared {
     last_ok: Option<Instant>,
     error: Option<String>,
     routes: HashMap<String, RouteState>,
+    route_files: HashMap<String, Arc<str>>,
     lookup: Option<Lookup>,
 }
 
@@ -442,26 +488,54 @@ impl Feed {
         }
     }
 
-    /// The usual route of a callsign. The first call starts loading it.
+    /// The usual route of a callsign. The first call starts loading it. The list comes in one file
+    /// per airline, so looking up a route reveals the airline but not the flight.
     pub fn route(&self, a: &Aircraft) -> RouteState {
-        let cs = clean(&a.callsign);
-        // Airline callsigns are three letters and a flight number. Others have no listed route.
-        let airline = cs.len() > 3 && cs[..3].bytes().all(|b| b.is_ascii_alphabetic()) && cs.as_bytes()[3].is_ascii_digit();
-        if !airline {
-            return RouteState::Unknown;
-        }
+        let cs = a.callsign.to_uppercase();
+        let Some((code, num)) = split_callsign(&cs) else { return RouteState::Unknown };
         let Ok(mut s) = self.0.lock() else { return RouteState::Unknown };
-        if let Some(r) = s.routes.get(&cs) {
-            return r.clone();
+        match s.routes.get(&cs) {
+            Some(RouteState::Failed(at)) if at.elapsed() > Duration::from_secs(60) => {}
+            Some(r) => return r.clone(),
+            None => {}
+        }
+        // Airlines with many flights have one file per first digit instead.
+        let files = [format!("{code}-all"), format!("{code}-{}", &num[..1])];
+        if let Some(csv) = files.iter().find_map(|f| s.route_files.get(f)) {
+            let r = find_route(csv, code, num).map_or(RouteState::Unknown, RouteState::Known);
+            s.routes.insert(cs, r.clone());
+            return r;
         }
         s.routes.insert(cs.clone(), RouteState::Loading);
         drop(s);
-        let (me, path) = (self.0.clone(), format!("/api/0/route/{cs}/{:.3}/{:.3}", a.lat, a.lon));
+        let (me, code, num) = (self.0.clone(), code.to_string(), num.to_string());
         std::thread::spawn(move || {
-            let r = get(&crate::weather_pro::agent(), &path);
+            let agent = crate::weather_pro::agent();
+            let mut out = RouteState::Unknown;
+            for f in files {
+                match agent.get(&format!("{ROUTES}/{}/{f}.csv", &code[..1])).call() {
+                    Ok(r) => {
+                        out = match r.into_string() {
+                            Ok(csv) => {
+                                let st = find_route(&csv, &code, &num).map_or(RouteState::Unknown, RouteState::Known);
+                                if let Ok(mut s) = me.lock() {
+                                    s.route_files.insert(f, csv.into());
+                                }
+                                st
+                            }
+                            Err(_) => RouteState::Failed(Instant::now()),
+                        };
+                        break;
+                    }
+                    Err(ureq::Error::Status(404, _)) => {}
+                    Err(_) => {
+                        out = RouteState::Failed(Instant::now());
+                        break;
+                    }
+                }
+            }
             if let Ok(mut s) = me.lock() {
-                let st = r.ok().as_ref().and_then(parse_route).map_or(RouteState::Unknown, RouteState::Known);
-                s.routes.insert(cs, st);
+                s.routes.insert(cs, out);
             }
         });
         RouteState::Loading
@@ -516,82 +590,11 @@ impl Feed {
     }
 }
 
-/// Airline name for an ICAO callsign prefix. Only common ones: the callsign shows either way.
+/// Airline name for a callsign that starts with an ICAO airline code.
 pub fn airline(callsign: &str) -> Option<&'static str> {
-    Some(match callsign.get(..3)? {
-        "AAL" => "American Airlines",
-        "AAR" => "Asiana Airlines",
-        "ACA" => "Air Canada",
-        "AFR" => "Air France",
-        "AIC" => "Air India",
-        "AMX" => "Aeroméxico",
-        "ANA" => "All Nippon Airways",
-        "ANZ" => "Air New Zealand",
-        "ASA" => "Alaska Airlines",
-        "ASH" => "Mesa Airlines",
-        "AUA" => "Austrian Airlines",
-        "AVA" => "Avianca",
-        "AZU" => "Azul",
-        "BAW" => "British Airways",
-        "CCA" => "Air China",
-        "CES" => "China Eastern",
-        "CLX" => "Cargolux",
-        "CMP" => "Copa Airlines",
-        "CPA" => "Cathay Pacific",
-        "CSN" => "China Southern",
-        "DAL" => "Delta Air Lines",
-        "DLH" => "Lufthansa",
-        "EDV" => "Endeavor Air",
-        "EIN" => "Aer Lingus",
-        "EJA" => "NetJets",
-        "ENY" => "Envoy Air",
-        "ETD" => "Etihad Airways",
-        "ETH" => "Ethiopian Airlines",
-        "EVA" => "EVA Air",
-        "EZY" => "easyJet",
-        "FDX" => "FedEx",
-        "FFT" => "Frontier Airlines",
-        "FIN" => "Finnair",
-        "GLO" => "Gol",
-        "GTI" => "Atlas Air",
-        "HAL" => "Hawaiian Airlines",
-        "IBE" => "Iberia",
-        "ICE" => "Icelandair",
-        "IGO" => "IndiGo",
-        "ITY" => "ITA Airways",
-        "JAL" => "Japan Airlines",
-        "JBU" => "JetBlue",
-        "JIA" => "PSA Airlines",
-        "KAL" => "Korean Air",
-        "KLM" => "KLM",
-        "LAN" | "TAM" => "LATAM",
-        "LOT" => "LOT Polish Airlines",
-        "NKS" => "Spirit Airlines",
-        "PDT" => "Piedmont Airlines",
-        "QFA" => "Qantas",
-        "QTR" => "Qatar Airways",
-        "RPA" => "Republic Airways",
-        "RYR" => "Ryanair",
-        "SAS" => "SAS",
-        "SIA" => "Singapore Airlines",
-        "SKW" => "SkyWest Airlines",
-        "SVA" => "Saudia",
-        "SWA" => "Southwest Airlines",
-        "SWR" => "Swiss",
-        "TAP" => "TAP Air Portugal",
-        "THA" => "Thai Airways",
-        "THY" => "Turkish Airlines",
-        "UAE" => "Emirates",
-        "UAL" => "United Airlines",
-        "UPS" => "UPS",
-        "VIR" => "Virgin Atlantic",
-        "VOI" => "Volaris",
-        "VLG" => "Vueling",
-        "WJA" => "WestJet",
-        "WZZ" => "Wizz Air",
-        _ => return None,
-    })
-    .filter(|_| callsign.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
+    static A: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    let (code, _) = split_callsign(callsign)?;
+    A.get_or_init(|| include_str!("../assets/flights/airlines.tsv").lines().filter_map(|l| l.split_once('\t')).collect()).get(code).copied()
 }
 
 #[cfg(test)]
@@ -600,7 +603,7 @@ mod tests {
     use serde_json::json;
 
     fn plane() -> Value {
-        json!({"hex":"a1b2c3","flight":"SWA123  ","r":"N8541W","t":"B738","desc":"BOEING 737-800","alt_baro":34000,"gs":450.0,
+        json!({"hex":"a1b2c3","flight":"SWA123  ","r":"N8541W","t":"B738","alt_baro":34000,"gs":450.0,
                "track":90.0,"baro_rate":-64,"squawk":"7700","category":"A3","lat":31.0,"lon":-97.0,"seen_pos":2.0,"dbFlags":1,"type":"adsb_icao"})
     }
 
@@ -646,14 +649,28 @@ mod tests {
 
     #[test]
     fn reads_a_route_and_picks_the_leg() {
-        let v = json!({"plausible":true,"_airports":[
-            {"iata":"DFW","icao":"KDFW","location":"Dallas","lat":32.9,"lon":-97.0},
-            {"iata":"AUS","icao":"KAUS","location":"Austin","lat":30.2,"lon":-97.7},
-            {"iata":"MEX","icao":"MMMX","location":"Mexico City","lat":19.4,"lon":-99.1}]});
-        let r = parse_route(&v).unwrap();
-        let (a, b) = r.leg((25.0, -98.3)).unwrap();
-        assert_eq!((a.code.as_str(), b.code.as_str()), ("AUS", "MEX"));
-        assert!(parse_route(&json!({"airport_codes":"unknown","_airports":[]})).is_none());
+        let csv = "Callsign,Code,Number,AirlineCode,AirportCodes\r\nSWA27,SWA,27,SWA,KDAL-KHOU\r\nSWA2756,SWA,2756,SWA,KDCA-KAUS-KSAN\r\n";
+        let r = find_route(csv, "SWA", "2756").unwrap();
+        let (a, b) = r.leg((31.1, -101.7)).unwrap();
+        assert_eq!((a.code.as_str(), b.code.as_str()), ("AUS", "SAN"));
+        assert!(r.leg((51.0, 0.0)).is_none(), "London isn't on the way");
+        assert!(find_route(csv, "SWA", "275").is_none());
+    }
+
+    #[test]
+    fn splits_callsigns_like_the_route_list() {
+        assert_eq!(split_callsign("SWA0123"), Some(("SWA", "123")));
+        assert_eq!(split_callsign("BAW00A"), Some(("BAW", "0A")));
+        assert_eq!(split_callsign("AAL0"), Some(("AAL", "0")));
+        assert_eq!(split_callsign("N8541W"), None);
+        assert_eq!(split_callsign("RCH"), None);
+    }
+
+    #[test]
+    fn names_common_types() {
+        assert_eq!(type_info("B738").unwrap().0, "Boeing 737-800");
+        assert!(type_info("C172").unwrap().0.starts_with("Cessna"));
+        assert_eq!((kind_of("", "R44"), kind_of("", "C172"), kind_of("", "B77W")), (Kind::Helicopter, Kind::Light, Kind::Heavy));
     }
 
     #[test]
