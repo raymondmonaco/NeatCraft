@@ -943,15 +943,15 @@ mod tests {
 
     #[test]
     fn vector_tiles_have_land_and_sea() {
-        // Zoom 3 tile over the southern US and the Gulf of Mexico.
+        // Zoom 3 tile over the western US, Mexico and the eastern Pacific.
         let img = vector_tile(true, 3, 1, 3);
         let k = ink(true);
         let count = |c: Color32| img.pixels.iter().filter(|p| **p == c).count();
         let all = VECTOR_PX * VECTOR_PX;
         assert!(count(k.land) > all / 5, "land {}", count(k.land));
         assert!(count(k.sea) > all / 5, "sea {}", count(k.sea));
-        // The middle of the Pacific is all sea.
-        assert!(vector_tile(true, 5, 2, 17).pixels.iter().all(|p| *p == k.sea));
+        // South Pacific, far from any island.
+        assert!(vector_tile(true, 5, 5, 20).pixels.iter().all(|p| *p == k.sea));
     }
 
     #[test]
