@@ -1,0 +1,135 @@
+name: Temporary Mac and Windows test
+on:
+  push:
+    branches: [claude/project-thread-jw3grr]
+permissions:
+  contents: read
+jobs:
+  mac-tests:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sw_vers; uname -m; cargo test
+  mac-scans:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Plant test items
+        if: always()
+        run: |
+          mkdir -p ~/Library/Caches/nctest ~/Library/LaunchAgents ~/.Trash
+          head -c 5000000 /dev/zero > ~/Library/Caches/nctest/blob
+          head -c 1000000 /dev/zero > ~/.Trash/nctest.bin
+          printf '<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>com.nctest.agent</string><key>ProgramArguments</key><array><string>/tmp/nctest-missing</string></array><key>RunAtLoad</key><true/></dict></plist>' > ~/Library/LaunchAgents/com.nctest.agent.plist
+      - name: Scans
+        if: always()
+        run: cargo test temp_scans -- --ignored --nocapture
+      - name: Cleaning
+        if: always()
+        run: cargo test temp_cleans -- --ignored --nocapture
+  mac-pages:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Packages
+        if: always()
+        run: bash packaging/macos/build-macos.sh
+      - name: Pages
+        if: always()
+        env:
+          PAGES: vault screen windows capture netguard devpkg tasks spacelens freeram browser
+          SCANS: junk login background uninstaller malware
+        run: bash .github/temp/shots.sh dist/macos/NeatCraft.app/Contents/MacOS/neatcraft shots-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-shots, path: shots-out }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-packages, path: dist/macos/NeatCraft-* }
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+  windows-scans:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Plant test items
+        if: always()
+        shell: powershell
+        run: |
+          New-Item "$env:LOCALAPPDATA\Temp\nctest" -ItemType Directory -Force | Out-Null
+          [IO.File]::WriteAllBytes("$env:LOCALAPPDATA\Temp\nctest\blob.bin", (New-Object byte[] 5000000))
+          (Get-Item "$env:LOCALAPPDATA\Temp\nctest\blob.bin").LastWriteTime = (Get-Date).AddDays(-30)
+          (Get-Item "$env:LOCALAPPDATA\Temp\nctest").LastWriteTime = (Get-Date).AddDays(-30)
+          New-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name NCTest -Value '"C:\missing\nctest.exe" -x' -Force
+          [IO.File]::WriteAllBytes("$env:USERPROFILE\nctest-bin.bin", (New-Object byte[] 1000000))
+          Add-Type -AssemblyName Microsoft.VisualBasic
+          [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$env:USERPROFILE\nctest-bin.bin", 'OnlyErrorDialogs', 'SendToRecycleBin')
+      - name: Scans
+        if: always()
+        run: cargo test temp_scans -- --ignored --nocapture
+      - name: Cleaning
+        if: always()
+        run: cargo test temp_cleans -- --ignored --nocapture
+  windows-pages:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Packages
+        if: always()
+        shell: pwsh
+        run: |
+          choco install nsis -y | Select-Object -Last 3
+          $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
+          ./packaging/windows/build-windows.ps1
+      - name: Opens without a graphics driver
+        if: always()
+        shell: bash
+        env: { ONLY: 1 }
+        run: bash .github/temp/shots.sh target/release/neatcraft.exe shots-nodriver
+      - name: Add a software graphics driver
+        if: always()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D mesa
+          7z x mesa/*.7z -omesa/x > /dev/null
+          mkdir -p run && cp target/release/neatcraft.exe run/
+          cp mesa/x/x64/opengl32.dll mesa/x/x64/libgallium_wgl.dll run/
+          ls -la run
+      - name: Pages
+        if: always()
+        shell: bash
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          PAGES: vault screen windows capture netguard devpkg tasks spacelens
+          SCANS: junk login background uninstaller updater malware
+        run: bash .github/temp/shots.sh run/neatcraft.exe shots-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shots
+          path: |
+            shots-out
+            shots-nodriver
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-packages
+          path: |
+            dist/windows/*.exe
+            dist/windows/*.zip

@@ -30,6 +30,8 @@ mod stats;
 mod sync;
 mod tasks;
 mod theme;
+#[cfg(test)]
+mod temp_smoke;
 mod tools;
 mod tray;
 mod ui_flights;
