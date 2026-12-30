@@ -21,7 +21,7 @@ Produces:
 - `dist/windows/NeatCraft-0.2.0-Windows-x64-Portable.zip`
 
 ## Linux (`.deb`, `.AppImage`, & `.tar.gz`)
-Run on a Linux machine (Ubuntu/Debian/Fedora):
+Run on a Linux machine (Ubuntu/Debian/Fedora). The result starts only on systems at least as new as that one:
 ```bash
 bash packaging/linux/build-linux.sh
 ```
