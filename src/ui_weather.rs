@@ -30,6 +30,7 @@ use std::time::Instant;
 pub enum WeatherTab {
     Home,
     Radar,
+    Flights,
     Alerts,
     Models,
     Ground,
@@ -38,9 +39,10 @@ pub enum WeatherTab {
 }
 
 impl WeatherTab {
-    pub const ALL: [WeatherTab; 7] = [
+    pub const ALL: [WeatherTab; 8] = [
         WeatherTab::Home,
         WeatherTab::Radar,
+        WeatherTab::Flights,
         WeatherTab::Alerts,
         WeatherTab::Models,
         WeatherTab::Ground,
@@ -51,6 +53,7 @@ impl WeatherTab {
         match self {
             WeatherTab::Home => "Dashboard",
             WeatherTab::Radar => "Radar & Satellite",
+            WeatherTab::Flights => "Live Flights",
             WeatherTab::Alerts => "Alerts, SPC & NHC",
             WeatherTab::Models => "Soundings & Models",
             WeatherTab::Ground => "Aviation, Air & Space",
@@ -72,6 +75,7 @@ pub struct WeatherUiState {
     pub tiles: TileCache,
     pub tex_cache: HashMap<String, egui::TextureHandle>,
     pub tab: WeatherTab,
+    pub flights: crate::ui_flights::FlightsUi,
 
     // Map & Official Radar controls (Interactive pan/zoom/multi-layer stack)
     pub map_lat: f64,
@@ -123,6 +127,7 @@ impl Default for WeatherUiState {
             tiles: Arc::new(Mutex::new(HashMap::new())),
             tex_cache: HashMap::new(),
             tab: WeatherTab::Home,
+            flights: Default::default(),
             map_lat: 39.8283,
             map_lon: -98.5795,
             map_zoom: 6,
@@ -272,6 +277,9 @@ impl App {
 
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            // Tight enough for every tab to fit on one line at the default window size.
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 7.0;
             for t in WeatherTab::ALL {
                 let lbl = match t {
                     WeatherTab::Locations => format!("{} ({})", t.label(), self.p.settings.saved_locations.len()),
@@ -295,6 +303,7 @@ impl App {
         match self.weather_ui.tab {
             WeatherTab::Home => self.wtab_home(ui, wdata.as_ref(), &pro, use_f),
             WeatherTab::Radar => self.wtab_radar(ui, ctx, wdata.as_ref(), &pro),
+            WeatherTab::Flights => self.wtab_flights(ui, (cur_lat, cur_lon)),
             WeatherTab::Alerts => self.wtab_alerts(ui, &pro),
             WeatherTab::Models => self.wtab_models(ui, &pro, cur_lat, cur_lon, use_f),
             WeatherTab::Ground => self.wtab_ground(ui, &pro, use_f),

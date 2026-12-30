@@ -357,7 +357,7 @@ struct Ink {
 fn ink(night: bool) -> Ink {
     let c = Color32::from_rgb;
     if night {
-        Ink { sea: c(12, 18, 29), land: c(27, 35, 48), coast: c(62, 84, 108), border: c(92, 110, 134), state: c(48, 60, 78) }
+        Ink { sea: c(12, 18, 29), land: c(27, 35, 48), coast: c(62, 84, 108), border: c(92, 110, 134), state: c(58, 72, 93) }
     } else {
         Ink { sea: c(201, 221, 234), land: c(246, 244, 238), coast: c(139, 172, 194), border: c(140, 138, 150), state: c(208, 205, 200) }
     }
@@ -906,14 +906,19 @@ pub fn map_controls(ui: &mut egui::Ui, map: &mut MapView, frame: &MapFrame, righ
     let dark = map.style.is_dark();
     let c = if dark { Color32::from_rgb(200, 210, 224) } else { Color32::from_rgb(60, 66, 80) };
     let y = rect.bottom() - 24.0;
+    let credit = if credit.is_empty() { map.style.credit().to_string() } else { format!("{credit} · Map: {}", map.style.credit()) };
+    let cg = frame.painter.layout_no_wrap(credit, FontId::proportional(9.5), c);
+    let back = if dark { Color32::from_black_alpha(130) } else { Color32::from_white_alpha(190) };
+    let cr = Rect::from_min_max(pos2(right - cg.size().x - 6.0, rect.bottom() - 18.0), pos2(right + 6.0, rect.bottom() - 3.0));
+    frame.painter.rect_filled(cr, CornerRadius::same(4), back);
+    frame.painter.rect_filled(Rect::from_min_max(pos2(right - bar - 58.0, y - 13.0), pos2(right + 6.0, y + 4.0)), CornerRadius::same(4), back);
+    frame.painter.galley(cr.min + vec2(6.0, 2.0), cg, c);
     let s = Stroke::new(1.5_f32, c);
     frame.painter.line_segment([pos2(right - bar, y), pos2(right, y)], s);
     frame.painter.line_segment([pos2(right - bar, y - 4.0), pos2(right - bar, y)], s);
     frame.painter.line_segment([pos2(right, y - 4.0), pos2(right, y)], s);
     let txt = if km >= 1.0 { format!("{km:.0} km") } else { format!("{:.0} m", km * 1000.0) };
     map_text(frame, pos2(right - bar - 6.0, y + 2.0), Align2::RIGHT_BOTTOM, &txt, 10.5, c, dark);
-    let credit = if credit.is_empty() { map.style.credit().to_string() } else { format!("{credit} · Map: {}", map.style.credit()) };
-    let cr = map_text(frame, pos2(right, rect.bottom() - 6.0), Align2::RIGHT_BOTTOM, &credit, 9.5, c, dark);
     stack.union(cr)
 }
 
