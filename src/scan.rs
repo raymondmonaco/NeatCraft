@@ -847,7 +847,12 @@ fn in_project(p: &Path, root: &Path, known: &mut HashMap<PathBuf, bool>) -> bool
     if let Some(k) = known.get(dir) {
         return *k;
     }
-    let yes = MARKS.iter().any(|m| dir.join(m).exists()) || dir != root && in_project(dir, root, known);
+    const NAMES: [&str; 8] = ["node_modules", "site-packages", "vendor", "third_party", "toolchains", "hostedtoolcache", "sdk", "cellar"];
+    let has = |m: &str| dir.join(m).exists();
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Installed tools keep programs in "bin" next to "lib" or "include". The home folder itself may too.
+    let tool = dir != root && (NAMES.contains(&&*name) || has("bin") && (has("lib") || has("include")));
+    let yes = tool || MARKS.iter().any(|m| has(m)) || dir != root && in_project(dir, root, known);
     known.insert(dir.to_path_buf(), yes);
     yes
 }
@@ -1175,6 +1180,12 @@ mod tests {
         let mut known = HashMap::new();
         assert!(in_project(&dir.join("app/src/deep/logo.png"), &dir, &mut known));
         assert!(!in_project(&dir.join("photos/logo.png"), &dir, &mut known));
+        for d in ["go1.22/bin", "go1.22/lib", "go1.22/src", "x/vendor/y", "bin", "lib"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        assert!(in_project(&dir.join("go1.22/src/a.go"), &dir, &mut known), "an installed toolchain");
+        assert!(in_project(&dir.join("x/vendor/y/a.c"), &dir, &mut known), "vendored code");
+        assert!(!in_project(&dir.join("a.txt"), &dir, &mut HashMap::new()), "bin and lib in the home folder mean nothing");
         fs::remove_dir_all(&dir).unwrap();
     }
 
